@@ -1,0 +1,736 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "internal units per mm",
+      "group": "geometry",
+      "value": 320000,
+      "source": "function 0xba640a"
+    },
+    {
+      "name": "rotation then mirror order",
+      "group": "geometry",
+      "value": "rotate, then mirror left-right",
+      "source": "connections in the sample projects"
+    },
+    {
+      "name": "mirrored schematic lettering",
+      "group": "geometry",
+      "value": "stays readable",
+      "source": "sample project PDF printout"
+    },
+    {
+      "name": "net wire width",
+      "group": "schematic",
+      "value": 0.1524,
+      "unit": "mm",
+      "source": "function 0xba640a, data 0x1b19ef0"
+    },
+    {
+      "name": "bus width",
+      "group": "schematic",
+      "value": 0.762,
+      "unit": "mm",
+      "source": "function 0xba640a, data 0x1b19ef4"
+    },
+    {
+      "name": "schematic grid",
+      "group": "schematic",
+      "value": 2.54,
+      "unit": "mm",
+      "source": "sample schematics"
+    },
+    {
+      "name": "junction dot diameter",
+      "group": "schematic",
+      "value": 0.6,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "long pin length",
+      "group": "schematic",
+      "value": 7.62,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "default text ratio",
+      "group": "schematic",
+      "value": 8,
+      "unit": "%",
+      "source": "doc/eagle.dtd"
+    },
+    {
+      "name": "default text line distance",
+      "group": "schematic",
+      "value": 50,
+      "unit": "%",
+      "source": "doc/eagle.dtd"
+    },
+    {
+      "name": "routing snap distance",
+      "group": "board",
+      "value": 0.508,
+      "unit": "mm",
+      "source": "function 0xba640a, data 0x1b19efc"
+    },
+    {
+      "name": "new board grid",
+      "group": "board",
+      "value": 1.27,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "new board width",
+      "group": "board",
+      "value": 100,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "new board height",
+      "group": "board",
+      "value": 100,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "copper clearance",
+      "group": "design rules",
+      "value": 6,
+      "unit": "mil",
+      "source": "default.dru, parsed by function 0xd86b84"
+    },
+    {
+      "name": "copper to board edge",
+      "group": "design rules",
+      "value": 40,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "hole to hole clearance",
+      "group": "design rules",
+      "value": 6,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "smallest track width",
+      "group": "design rules",
+      "value": 6,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "smallest drill",
+      "group": "design rules",
+      "value": 0.35,
+      "unit": "mm",
+      "source": "default.dru"
+    },
+    {
+      "name": "ring share of drill",
+      "group": "design rules",
+      "value": 0.25,
+      "source": "default.dru"
+    },
+    {
+      "name": "pad ring minimum",
+      "group": "design rules",
+      "value": 10,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "pad ring maximum",
+      "group": "design rules",
+      "value": 20,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "via ring minimum",
+      "group": "design rules",
+      "value": 8,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "via ring maximum",
+      "group": "design rules",
+      "value": 20,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "solder mask opening",
+      "group": "design rules",
+      "value": 4,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "thermal gap",
+      "group": "design rules",
+      "value": 10,
+      "unit": "mil",
+      "source": "default.dru"
+    },
+    {
+      "name": "ring formula",
+      "group": "design rules",
+      "value": "share of drill, held between minimum and maximum",
+      "estimated": true
+    },
+    {
+      "name": "default track width",
+      "group": "routing",
+      "value": 0.1524,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "default via drill",
+      "group": "routing",
+      "value": 0.3,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "default mounting hole",
+      "group": "routing",
+      "value": 3.2,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "autorouter grid",
+      "group": "routing",
+      "value": 0.254,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "autorouter via cost",
+      "group": "routing",
+      "value": 8,
+      "unit": "grid steps",
+      "source": "cfVia setting in sample boards"
+    },
+    {
+      "name": "autorouter time limit",
+      "group": "routing",
+      "value": 90,
+      "unit": "s",
+      "estimated": true
+    },
+    {
+      "name": "rotate while placing",
+      "group": "controls",
+      "value": "right-click",
+      "estimated": true
+    },
+    {
+      "name": "mirror while placing",
+      "group": "controls",
+      "value": "middle-click",
+      "estimated": true
+    },
+    {
+      "name": "end a wire",
+      "group": "controls",
+      "value": "double-click",
+      "source": "mouse hint strings in the program"
+    },
+    {
+      "name": "switch layer while routing",
+      "group": "controls",
+      "value": "space",
+      "source": "mouse hint strings in the program"
+    },
+    {
+      "name": "close a copper area",
+      "group": "controls",
+      "value": "right-click",
+      "source": "string at 0x13c8748"
+    },
+    {
+      "name": "typed command syntax",
+      "group": "commands",
+      "value": "name, options, (x y), semicolon; # comments",
+      "source": "command reference bin/eagle_en.htm"
+    },
+    {
+      "name": "module port length",
+      "group": "schematic",
+      "value": 5.08,
+      "unit": "mm",
+      "source": "wire ends against module blocks in examples/ngspice/Digital/adder.sch"
+    },
+    {
+      "name": "library symbol grid",
+      "group": "library",
+      "value": 2.54,
+      "unit": "mm",
+      "source": "command reference bin/eagle_en.htm"
+    },
+    {
+      "name": "library footprint grid",
+      "group": "library",
+      "value": 0.635,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "length tuning fold pitch",
+      "group": "routing",
+      "value": "5 track widths, at least 1 mm",
+      "estimated": true
+    },
+    {
+      "name": "polygon display before ratsnest",
+      "group": "polygon",
+      "value": "outline",
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "polygon orphans default",
+      "group": "polygon",
+      "value": "off",
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "preview solder mask colour",
+      "group": "preview",
+      "value": "0xC8008000",
+      "source": "mfgpreviewcolors in the example boards"
+    },
+    {
+      "name": "preview silkscreen colour",
+      "group": "preview",
+      "value": "0xFFFEFEFE",
+      "source": "mfgpreviewcolors in the example boards"
+    },
+    {
+      "name": "preview copper colour",
+      "group": "preview",
+      "value": "0xFFFFBF00",
+      "source": "mfgpreviewcolors in the example boards"
+    },
+    {
+      "name": "preview substrate colour",
+      "group": "preview",
+      "value": "0xFF786E46",
+      "source": "mfgpreviewcolors in the example boards"
+    },
+    {
+      "name": "preview background colour",
+      "group": "preview",
+      "value": "0xFF282828",
+      "source": "mfgpreviewcolors in the example boards"
+    },
+    {
+      "name": "preview mask opacity",
+      "group": "preview",
+      "value": 0.8,
+      "estimated": true
+    },
+    {
+      "name": "polygon rank range",
+      "group": "polygon",
+      "value": "1 to 6, lower numbers poured first and cut out of higher ones",
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "polygon rank default",
+      "group": "polygon",
+      "value": 1,
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "same-rank polygons of different signals",
+      "group": "polygon",
+      "value": "not cut from each other; reported by the design rule check",
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "cutout polygons",
+      "group": "polygon",
+      "value": "removed from all other signal polygons on the layer, whatever their rank",
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "restrict layers in pours",
+      "group": "polygon",
+      "value": "tRestrict cuts top polygons, bRestrict bottom polygons",
+      "source": "command reference bin/eagle_en.htm, POLYGON"
+    },
+    {
+      "name": "thermal spoke width",
+      "group": "polygon",
+      "value": "pad: half the drill; SMD: half the smaller side; at least the polygon width, at most twice it",
+      "source": "command reference bin/eagle_en.htm, POLYGON, Thermal dimensions"
+    },
+    {
+      "name": "hatch line spacing default",
+      "group": "polygon",
+      "value": 1.27,
+      "source": "command reference bin/eagle_en.htm, POLYGON, Spacing 50 mil"
+    },
+    {
+      "name": "cut-out gap between ranked polygons",
+      "group": "polygon",
+      "value": "largest of isolate, wire clearance and net class clearance",
+      "estimated": true
+    },
+    {
+      "name": "rounded clearance segments",
+      "group": "polygon",
+      "value": 16,
+      "estimated": true
+    },
+    {
+      "name": "assembly variant",
+      "group": "schematic",
+      "value": "parts marked not fitted are left off the parts list and marked populate=no on the board",
+      "source": "DTD doc/eagle.dtd, variantdef and variant"
+    },
+    {
+      "name": "named LINE on a copper layer",
+      "group": "commands",
+      "value": "joins that signal",
+      "source": "command reference bin/eagle_en.htm, LINE"
+    },
+    {
+      "name": "pin breakout stub length",
+      "group": "schematic",
+      "value": 5.08,
+      "estimated": true
+    },
+    {
+      "name": "board thickness",
+      "group": "3D view and STEP",
+      "value": 1.6,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "STEP copper face stands off the board",
+      "group": "3D view and STEP",
+      "value": 0.035,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "STEP board and covered copper: share of the solder mask colour",
+      "group": "3D view and STEP",
+      "value": 0.8,
+      "unit": "of 1",
+      "estimated": true
+    },
+    {
+      "name": "part height: 0201 chip",
+      "group": "3D view and STEP",
+      "value": 0.3,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: 0402 chip",
+      "group": "3D view and STEP",
+      "value": 0.35,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: 0603 chip",
+      "group": "3D view and STEP",
+      "value": 0.45,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: 0805 and 1206 chip",
+      "group": "3D view and STEP",
+      "value": 0.6,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: 1210 chip",
+      "group": "3D view and STEP",
+      "value": 0.9,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: through-hole resistor",
+      "group": "3D view and STEP",
+      "value": 2.5,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: surface-mount integrated circuit",
+      "group": "3D view and STEP",
+      "value": 1.5,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: through-hole integrated circuit",
+      "group": "3D view and STEP",
+      "value": 4.0,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: surface-mount connector",
+      "group": "3D view and STEP",
+      "value": 3.0,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: through-hole connector and pin row",
+      "group": "3D view and STEP",
+      "value": 8.5,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: switch or button",
+      "group": "3D view and STEP",
+      "value": 4.0,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: other surface-mount part",
+      "group": "3D view and STEP",
+      "value": 1.5,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "part height: other through-hole part",
+      "group": "3D view and STEP",
+      "value": 5.0,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "library.io service address",
+      "group": "Autodesk 3D models",
+      "value": "https://api.library.io/123D-Circuits",
+      "unit": "URL",
+      "source": "https://assets.library.io/assets-7/dist/bundle.js (library.io's public page code, read 2026-12-24)"
+    },
+    {
+      "name": "package record datamodel version",
+      "group": "Autodesk 3D models",
+      "value": 9,
+      "unit": "version",
+      "source": "https://assets.library.io/assets-7/dist/bundle.js (library.io's public page code, read 2026-12-24)"
+    },
+    {
+      "name": "STEP model address",
+      "group": "Autodesk 3D models",
+      "value": "3dmodels/{assetId}/model",
+      "unit": "path",
+      "source": "https://assets.library.io/assets-7/dist/bundle.js (library.io's public page code, read 2026-12-24)"
+    },
+    {
+      "name": "model origin is the footprint origin, standing on the board surface, Z up",
+      "group": "Autodesk 3D models",
+      "value": true,
+      "unit": "flag",
+      "source": "models downloaded from library.io on 2026-12-24: the person reports the exported STEP shows them correctly, and they sit on their footprints in the 3D view"
+    },
+    {
+      "name": "milling layer: closed outlines on it are cut out of the 3D board",
+      "group": "3D board",
+      "value": 46,
+      "unit": "layer",
+      "source": "layer list of the original's example board BeagleBone_Blue.brd"
+    },
+    {
+      "name": "3D model search address (no sign-in)",
+      "group": "Autodesk 3D models",
+      "value": "explore/3dmodels?q={words}&start={n}&rows={n}",
+      "unit": "path",
+      "source": "library.io's public page code and its live replies, read 2026-12-24"
+    },
+    {
+      "name": "net class clearances stored: a class to itself and lower numbers",
+      "group": "design rules",
+      "value": "lower triangle",
+      "unit": "table",
+      "source": "original program's messages at 0x13c1b48 and 0x1454cc8 (ev_d4fb9999e567c2657d98ca0485323b46bbe7369a191208a17746a8d975bc7518)"
+    },
+    {
+      "name": "class clearance to itself also kept against other classes",
+      "group": "design rules",
+      "value": "yes",
+      "unit": "flag",
+      "estimated": true
+    },
+    {
+      "name": "footprint copper touching one signal's pads counts as that signal in the check",
+      "group": "design rules",
+      "value": "yes",
+      "unit": "flag",
+      "estimated": true
+    },
+    {
+      "name": "pin lettering height",
+      "group": "schematic",
+      "value": 0.6,
+      "unit": "mm",
+      "source": "stated by the person, who used the original, on 2026-12-25"
+    },
+    {
+      "name": "ways of moving wires",
+      "group": "editing",
+      "value": "preserve angles, free, disconnect",
+      "unit": "list",
+      "source": "original's command reference, bin/eagle_en.htm, MOVE"
+    },
+    {
+      "name": "parts of a polygon MOVE takes",
+      "group": "editing",
+      "value": "edge, corner; whole with Shift",
+      "unit": "list",
+      "source": "original's command reference, bin/eagle_en.htm, MOVE and POLYGON"
+    },
+    {
+      "name": "corners below which deleting one removes the polygon",
+      "group": "editing",
+      "value": 3,
+      "unit": "corners",
+      "source": "original's command reference, bin/eagle_en.htm, DELETE"
+    },
+    {
+      "name": "polygon hatch spacing when none is given",
+      "group": "editing",
+      "value": 1.27,
+      "unit": "mm",
+      "source": "original's command reference, bin/eagle_en.htm, POLYGON (50 mil)"
+    },
+    {
+      "name": "obstacle modes of the original's ROUTE",
+      "group": "editing",
+      "value": "ignore, walkaround, push",
+      "unit": "list",
+      "source": "original's command reference, bin/eagle_en.htm, ROUTE"
+    },
+    {
+      "name": "usual obstacle mode",
+      "group": "routing",
+      "value": "walkaround",
+      "unit": "mode",
+      "source": "original's command reference, bin/eagle_en.htm, ROUTE"
+    },
+    {
+      "name": "angle step of traces kept while dragging",
+      "group": "editing",
+      "value": 45,
+      "unit": "degrees",
+      "estimated": true
+    },
+    {
+      "name": "angle step of net wires kept while dragging",
+      "group": "editing",
+      "value": 90,
+      "unit": "degrees",
+      "estimated": true
+    },
+    {
+      "name": "reach for taking a corner or end",
+      "group": "editing",
+      "value": 7,
+      "unit": "screen pixels",
+      "estimated": true
+    },
+    {
+      "name": "finest walk-around search grid",
+      "group": "routing",
+      "value": 0.127,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "walk-around search margin at least",
+      "group": "routing",
+      "value": 8,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "walk-around search margin at most",
+      "group": "routing",
+      "value": 30,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "Earlier copies kept on save",
+      "group": "settings",
+      "value": 9,
+      "unit": "copies",
+      "source": "bin/eagle_en.htm (the original's help), Backup"
+    },
+    {
+      "name": "Safety copy interval",
+      "group": "settings",
+      "value": 5,
+      "unit": "minutes",
+      "source": "bin/eagle_en.htm (the original's help), Backup"
+    },
+    {
+      "name": "Route snap distance",
+      "group": "settings",
+      "value": 0.508,
+      "unit": "mm",
+      "source": "bin/eagle_en.htm (the original's help), SET SNAP_LENGTH (20 mil); Option.SnapLength in the person's own eaglerc of the original (~/.local/share/Eagle/settings/9.6.2)"
+    },
+    {
+      "name": "Wheel zoom per notch",
+      "group": "settings",
+      "value": 10,
+      "unit": "percent",
+      "estimated": true
+    },
+    {
+      "name": "Pinch zoom power",
+      "group": "settings",
+      "value": 2.5,
+      "unit": "x",
+      "estimated": true
+    },
+    {
+      "name": "Click reach",
+      "group": "settings",
+      "value": 7,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "Closest grid lines on screen",
+      "group": "settings",
+      "value": 9,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "Wheel delta counted as one notch",
+      "group": "settings",
+      "value": 40,
+      "unit": "px",
+      "estimated": true
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Copperline</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="titlebar">
+  <div class="tb-left">
+    <button id="brand" class="brand" title="Home"><span class="mark"></span><span>Copperline</span></button>
+    <div id="quick"><span id="quickfiles"></span><span id="quickedit"></span></div>
+  </div>
+  <div class="doc"><span id="docname"></span><span id="dirty" title="Unsaved changes"></span></div>
+  <div class="tb-right">
+    <span id="themebox"></span>
+    <div id="winbuttons">
+      <button data-win="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button data-win="toggleMaximize" id="maxbutton" title="Maximize" aria-label="Maximize"><svg viewBox="0 0 12 12"><path class="max" d="M2.5 2.5h7v7h-7z"/><path class="restore" d="M2 4h6v6H2zM4 4V2h6v6H8"/></svg></button>
+      <button data-win="close" class="close" title="Close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<header id="topbar">
+  <div class="seg" id="viewswitch">
+    <button data-view="sch">Schematic</button>
+    <button data-view="brd">Board</button>
+    <button data-view="lib">Library</button>
+  </div>
+  <div class="cmd"><input id="command" spellcheck="false" autocomplete="off" placeholder="Type a command:  ADD, MOVE R1 (10 20), GRID 0.5mm, DRC …   ( / )"></div>
+  <div class="actions" id="actions"></div>
+</header>
+
+<main id="editor">
+  <nav id="tools"></nav>
+  <section id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="options" class="float"></div>
+    <div id="hint" class="float"></div>
+    <div id="sheets" class="float"></div>
+    <div id="zoom" class="float">
+      <button data-zoom="out" title="Zoom out">−</button>
+      <button data-zoom="fit" title="Fit everything (F)">Fit</button>
+      <button data-zoom="in" title="Zoom in">+</button>
+    </div>
+    <div id="empty" class="hidden"></div>
+  </section>
+  <aside id="side">
+    <div class="tabs">
+      <button data-tab="props" class="on">Properties</button>
+      <button data-tab="design" id="designtab">Parts &amp; nets</button>
+      <button data-tab="layers">Layers</button>
+      <button data-tab="check">Checks</button>
+    </div>
+    <div id="panel"></div>
+  </aside>
+</main>
+
+<main id="home" class="hidden"></main>
+
+<footer id="status"><span id="coords"></span><span id="gridinfo"></span><span id="message"></span><span class="spacer"></span><span>Offline · no account needed</span></footer>
+
+<section id="preview" class="hidden">
+  <div id="pvbar"></div>
+  <canvas id="pvcanvas"></canvas>
+</section>
+
+<section id="view3d" class="hidden">
+  <div id="v3bar"></div>
+  <div id="v3stage">
+    <div id="v3view"><canvas id="v3canvas"></canvas><canvas id="v3labels"></canvas></div>
+    <aside id="v3edit" class="hidden"></aside>
+  </div>
+</section>
+
+<div id="modal" class="hidden"><div class="card" id="modalcard"></div></div>
+<div id="menu" class="hidden"></div>
+<div id="toasts"></div>
+<div id="dlfloat" class="hidden" aria-live="polite"></div>
+
+<script src="gpu.js"></script>
+<script src="canvas.js"></script>
+<script src="app.js"></script>
+<script src="routing.js"></script>
+<script src="more.js"></script>
+<script src="library.js"></script>
+<script src="preview.js"></script>
+<script src="view3d.js"></script>
+<script src="model-editor.js"></script>
+<script src="models.js"></script>
+<script src="library-models.js"></script>
+<script src="extra.js"></script>
+<script src="settings.js"></script>
+<script src="titlebar.js"></script>
+</body>
+</html>

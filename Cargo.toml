@@ -1,0 +1,31 @@
+[package]
+name = "copperline"
+version = "0.1.0"
+edition = "2021"
+description = "Schematic and circuit board design, no sign-in"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+roxmltree = "0.21"
+i_overlay = "9.5"
+ureq = "3"
+zip = { version = "9.4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+cairo-rs = { version = "0.18", features = ["png"] }
+gtk = "0.18"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.dev]
+opt-level = 2
+debug = 0
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2

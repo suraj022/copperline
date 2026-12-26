@@ -1,0 +1,46 @@
+# Copperline
+
+Schematic and circuit board design for Linux and Windows, with no sign-in. It
+opens and saves EAGLE design files (`.sch`, `.brd`, `.lbr`).
+
+Version 0.1: expect rough edges, and keep a copy of your designs. It is not
+affiliated with or endorsed by Autodesk or SnapMagic.
+
+## What it does
+
+- Schematic and board editors with routing, polygon pours, ratsnest, ERC and DRC
+- Library editor
+- Manufacturing preview and Gerber, drill, parts list and placement files
+- 3D view and STEP export, with STEP models for parts
+- Settings for the mouse, the look, new designs, backups and folders
+
+## Downloads
+
+The Releases page has:
+
+| System | Files |
+|---|---|
+| Debian, Ubuntu | `.deb` |
+| Fedora, openSUSE | `.rpm` |
+| Other Linux | `.AppImage`, or the plain program in `.tar.gz` |
+| Windows | setup `.exe`, `.msi`, or the portable `.exe` |
+
+The programs are not signed, so Windows may warn before running them. Windows
+needs the WebView2 runtime, which recent versions already have.
+
+The Windows build is new and has had less use than the Linux one.
+
+## Building it
+
+With Rust installed (and on Linux the WebKitGTK 4.1 and GTK 3 development
+packages):
+
+```sh
+cargo install tauri-cli --version "^2" --locked
+cargo test
+cargo tauri build
+```
+
+## Licences
+
+Third-party code and its licences are listed in [CREDITS.md](CREDITS.md).
