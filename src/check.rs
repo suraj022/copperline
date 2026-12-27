@@ -16,6 +16,8 @@ pub struct Issue {
     pub message: String,
     pub x: f64,
     pub y: f64,
+    /// The other end of a connection still to be made.
+    pub to: Option<Pt>,
     pub sheet: usize,
     /// Names this finding, so it can be accepted and stay accepted.
     pub hash: String,
@@ -31,8 +33,16 @@ impl Issue {
         let text = format!("{kind}|{message}|{sheet}|{:.2}|{:.2}", at.0, at.1);
         // FNV-1a: the same finding gets the same name every run.
         let hash = text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-        Issue { severity, kind: kind.into(), message, x: at.0, y: at.1, sheet, hash: format!("{hash:016x}"), approved: false }
+        Issue { severity, kind: kind.into(), message, x: at.0, y: at.1, to: None, sheet, hash: format!("{hash:016x}"), approved: false }
     }
+}
+
+/// A finding shown at the exact spot. It is still named by `at`, so that what
+/// was accepted before stays accepted.
+fn pointed(out: &mut Vec<Issue>, kind: &str, message: String, at: Pt, spot: Pt) {
+    let mut found = Issue::new("error", kind, message, at, 0);
+    (found.x, found.y) = spot;
+    out.push(found);
 }
 
 /// Marks the findings the drawing lists as accepted.
@@ -325,7 +335,7 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
                     ("Clearance", format!("{} is {} from {} (needs {})", a.label, md(gap), b.label, md(need)))
                 };
                 let at = centre(if a.kind == Kind::Wire { &b.shape } else { &a.shape });
-                issue(&mut out, "error", kind, msg, at, 0);
+                pointed(&mut out, kind, msg, at, a.shape.spot(&b.shape));
             }
         }
     }
@@ -336,7 +346,11 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
         for c in &s.children {
             if c.tag == "wire" && (1..=16).contains(&c.i("layer")) && c.f("width") < min_width - 1e-4 {
                 let msg = format!("Trace of {} is {} wide (minimum {})", s.s("name"), md(c.f("width")), md(min_width));
-                issue(&mut out, "error", "Width", msg, ends(c).0, 0);
+                let (a, b) = ends(c);
+                let line = arc_points(a, b, c.f("curve"));
+                let half = (line.len() - 1) / 2;
+                let middle = ((line[half].0 + line[line.len() - 1 - half].0) / 2.0, (line[half].1 + line[line.len() - 1 - half].1) / 2.0);
+                pointed(&mut out, "Width", msg, a, middle);
             }
             if c.tag == "via" {
                 drills.push(((c.f("x"), c.f("y")), c.f("drill"), format!("via of {}", s.s("name"))));
@@ -365,7 +379,8 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
         for b in drills[i + 1..].iter().take_while(|b| b.0 .0 - a.0 .0 < 10.0) {
             let gap = dist(a.0, b.0) - (a.1 + b.1) / 2.0;
             if gap < rules.len("mdDrill") - 1e-4 {
-                issue(&mut out, "error", "Drill Distance", format!("Drills of {} and {} are too close", a.2, b.2), a.0, 0);
+                let between = ((a.0 .0 + b.0 .0) / 2.0, (a.0 .1 + b.0 .1) / 2.0);
+                pointed(&mut out, "Drill Distance", format!("Drills of {} and {} are too close", a.2, b.2), a.0, between);
             }
         }
     }
@@ -389,7 +404,7 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
                 continue;
             }
             if c.shape.gap(o) < edge - 1e-4 && near_edge.insert(c.obj) {
-                issue(&mut out, "error", "Dimension", format!("{} is too close to the board edge", c.label), centre(&c.shape), 0);
+                pointed(&mut out, "Dimension", format!("{} is too close to the board edge", c.label), centre(&c.shape), c.shape.spot(o));
             }
         }
     }
@@ -415,7 +430,7 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
                 _ => c.kind == Kind::Via,
             };
             if hit && c.shape.gap(&area) <= 0.0 {
-                issue(&mut out, "error", "Restrict", format!("{} is inside a restricted area", c.label), centre(&c.shape), 0);
+                pointed(&mut out, "Restrict", format!("{} is inside a restricted area", c.label), centre(&c.shape), c.shape.spot(&area));
             }
         }
     }
@@ -430,10 +445,13 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
     for (name, m) in members {
         let p: Vec<_> = pours.iter().filter(|p| p.signal == name).collect();
         let groups = rats::clusters(&copper, &m, &p);
-        for (a, _, i, j) in rats::spanning(&copper, &groups) {
+        for (a, b, i, j) in rats::spanning(&copper, &groups) {
             let who = |g: &Vec<usize>| rats::pads_of(&copper, g).into_iter().next().unwrap_or_else(|| "a trace".into());
             let msg = format!("{name}: {} and {} are not connected yet", who(&groups[i]), who(&groups[j]));
             issue(&mut out, "warning", "Airwire", msg, a, 0);
+            if let Some(found) = out.last_mut() {
+                found.to = Some(b);
+            }
         }
     }
     // A trace of several pieces over one pad is one finding, not several.

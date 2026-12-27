@@ -260,6 +260,7 @@ class Painter {
       this.renderOnChip(s);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(this.gpu.canvas, 0, 0);
+      if (this.gpu.noWords) this.drawNames(ctx, s);
       return;
     }
     const min = 1 / this.view.k;
@@ -343,7 +344,7 @@ class Painter {
   }
 
   namesOnChip(s) {
-    if (!this.showNames || !this.names?.length || this.lifted?.size) return;
+    if (!this.showNames || !this.names?.length || this.lifted?.size || this.gpu.noWords) return;
     const gpu = this.gpu, k = this.view.k * s.dpr, w = s.w * s.dpr, h = s.h * s.dpr;
     if (gpu.wordsFor !== this.names) {
       gpu.setWords(this.names.flatMap(n => String(n[3]).split('\n')));
@@ -360,7 +361,7 @@ class Painter {
     }
     // A huge board has more words than one sheet holds: those in view come first.
     if (entries.some(e => !gpu.atlas.places.has(e[3]))) gpu.setWords(entries.map(e => e[3]));
-    gpu.words(entries);
+    if (!gpu.noWords) gpu.words(entries);
   }
 
   // Pad and track names, once they are large enough to read.

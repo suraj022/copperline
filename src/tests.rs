@@ -575,8 +575,9 @@ fn copies_blocks_breakout_and_variants() {
 
     a.call("block_save", &json!({"view": "sch", "ids": [r], "x": 0, "y": 0, "name": "one"})).unwrap();
     assert_eq!(a.call("blocks", &Value::Null).unwrap(), json!(["one"]));
-    a.call("block_load", &json!({"name": "one"})).unwrap();
-    a.call("paste", &json!({"view": "sch", "x": 30.48, "y": 0})).unwrap();
+    let shown = a.call("block_load", &json!({"view": "sch", "name": "one"})).unwrap();
+    assert!(shown["prims"].as_array().is_some_and(|p| !p.is_empty()), "{shown}");
+    a.call("block_place", &json!({"view": "sch", "name": "one", "x": 30.48, "y": 0})).unwrap();
     assert_eq!(parts(&a), 2);
 
     // Named stubs out of both pins of the first part.
@@ -725,6 +726,18 @@ fn reads_real_projects() {
     }
 }
 
+
+/// A finding points at the place itself, not at the middle of a long trace.
+#[test]
+fn drc_points_at_the_spot() {
+    let shape = |from: (f64, f64), to: (f64, f64)| crate::geom::Shape::capsule(from, to, 0.2);
+    // Crossing, side by side, and end to side.
+    assert_eq!(shape((0.0, 0.0), (20.0, 0.0)).spot(&shape((3.0, -5.0), (3.0, 5.0))), (3.0, 0.0));
+    let (x, y) = shape((0.0, 0.0), (20.0, 0.0)).spot(&shape((4.0, 0.3), (8.0, 0.3)));
+    assert!((x - 6.0).abs() < 1e-6 && (y - 0.15).abs() < 1e-6, "{x} {y}");
+    let (x, y) = shape((0.0, 0.0), (20.0, 0.0)).spot(&shape((17.0, 0.25), (17.0, 9.0)));
+    assert!((x - 17.0).abs() < 1e-6 && (y - 0.125).abs() < 1e-6, "{x} {y}");
+}
 
 /// The 3D export: a drilled board with its cut-out, a block for each part, and
 /// every edge shared by two faces running opposite ways.
@@ -1384,4 +1397,202 @@ fn snapeda_downloads_give_up_their_step_file() {
     // The site's own file addresses carry a long query after the name.
     assert!(crate::snap::is_file_address("https://host/media/CADParts/X--3DModel-STEP-1.STEP?Signature=a.b"));
     assert!(!crate::snap::is_file_address("https://host/parts/view-part/?file=x.step"));
+}
+
+#[test]
+fn a_design_block_brings_its_schematic_and_board() {
+    let mut a = app("block");
+    a.call("new", &Value::Null).unwrap();
+    part(&mut a, "R", "-0805", 0.0, 0.0);
+    part(&mut a, "LED", "-5MM", 20.32, 0.0);
+    part(&mut a, "GND", "", 30.48, -10.16);
+    a.call("wires", &json!({"view": "sch", "kind": "net", "layer": 91, "pts": [[5.08, 0.0], [15.24, 0.0]]})).unwrap();
+    a.call("wires", &json!({"view": "sch", "kind": "net", "layer": 91, "pts": [[25.4, 0.0], [30.48, 0.0], [30.48, -7.62]]})).unwrap();
+    run(&mut a, "brd", "MOVE R1 (10 10); MOVE LED1 (25 14)");
+    let pad = |a: &App, element: &str, pad: &str| {
+        let b = a.project.brd.as_ref().unwrap().body();
+        let label = format!("{element} pad {pad}");
+        crate::board::copper(b, &crate::model::Rules::of(Some(b))).into_iter().find(|c| c.label == label).unwrap().anchors[0]
+    };
+    let led_pad = crate::board::contacts(a.project.brd.as_ref().unwrap().body()).into_iter().find(|(k, v)| k.0 == "LED1" && v == "N$1").unwrap().0 .1;
+    let (from, to) = (pad(&a, "R1", "2"), pad(&a, "LED1", &led_pad));
+    run(&mut a, "brd", &format!("LAYER 1; WIRE 'N$1' 0.3 ({} {}) ({} {})", from.0, from.1, to.0, to.1));
+
+    // What a box drawn round the whole schematic picks up.
+    let ids: Vec<u64> = {
+        let sheet = &a.project.sch.as_ref().unwrap().body().list("sheets")[0];
+        let wires = sheet.list("nets").iter().flat_map(|n| &n.children).flat_map(|s| &s.children);
+        sheet.list("instances").iter().chain(wires).map(|n| n.id).collect()
+    };
+    let saved = a.call("block_save", &json!({"view": "sch", "ids": ids, "name": "lamp"})).unwrap();
+    assert_eq!(saved, json!({"sch": true, "brd": true}));
+    // The same from the board, choosing only the two parts.
+    let ids: Vec<u64> = a.project.brd.as_ref().unwrap().body().list("elements").iter().map(|e| e.id).collect();
+    let saved = a.call("block_save", &json!({"view": "brd", "ids": ids, "name": "lamp2"})).unwrap();
+    assert_eq!(saved, json!({"sch": true, "brd": true}));
+
+    // One part of a wired pair: its pin keeps the net's name on a stub.
+    let r1 = a.project.sch.as_ref().unwrap().body().list("sheets")[0].list("instances")[0].id;
+    a.call("block_save", &json!({"view": "sch", "ids": [r1], "name": "alone"})).unwrap();
+    let text = std::fs::read_to_string(temp("block").join("data/blocks/alone.block")).unwrap();
+    assert!(text.contains("name=\"N$1\"") && text.contains("<label "), "{text}");
+
+    for (name, view) in [("lamp", "sch"), ("lamp", "brd"), ("lamp2", "sch"), ("lamp2", "brd")] {
+        a.call("new", &Value::Null).unwrap();
+        part(&mut a, "R", "-0805", -50.8, 0.0);
+        let shown = a.call("block_load", &json!({"view": view, "name": name})).unwrap();
+        assert!(shown["prims"].as_array().is_some_and(|p| !p.is_empty()), "{name} {view}");
+        a.call("block_place", &json!({"view": view, "name": name, "x": 50.8, "y": 25.4})).unwrap();
+        let (sch, brd) = (a.project.sch.as_ref().unwrap().body(), a.project.brd.as_ref().unwrap().body());
+        let mut parts: Vec<&str> = brd.list("elements").iter().map(|e| e.s("name")).collect();
+        parts.sort_unstable();
+        assert_eq!(parts, ["LED1", "R1", "R2"], "{name} {view}");
+        assert!(nets::consistency(sch, brd).is_empty(), "{name} {view}: {:?}", nets::consistency(sch, brd));
+        let at = |n: &str| (brd.named("elements", n).unwrap().f("x"), brd.named("elements", n).unwrap().f("y"));
+        let (r, led) = (at("R2"), at("LED1"));
+        assert!((led.0 - r.0 - 15.0).abs() < 1e-6 && (led.1 - r.1 - 4.0).abs() < 1e-6, "{name} {view}: {r:?} {led:?}");
+        // The trace came with them and still joins the two pads.
+        let joined = brd.list("signals").iter().find(|s| s.children.iter().any(|c| c.tag == "contactref" && c.s("element") == "R2" && c.s("pad") == "2")).unwrap();
+        assert!(joined.children.iter().any(|c| c.tag == "wire" && c.i("layer") == 1), "{name} {view}: {joined:?}");
+        assert!(!joined.children.iter().any(|c| c.tag == "wire" && c.i("layer") == 19), "{name} {view}: still unrouted");
+        // One undo takes schematic and board away together.
+        a.call("undo", &Value::Null).unwrap();
+        assert_eq!(a.project.sch.as_ref().unwrap().body().list("parts").len(), 1);
+        assert_eq!(a.project.brd.as_ref().unwrap().body().list("elements").len(), 1);
+    }
+}
+
+/// A resistor, a LED and a ground symbol, wired, with the board to match.
+fn lamp(name: &str) -> App {
+    let mut a = app(name);
+    a.call("new", &Value::Null).unwrap();
+    part(&mut a, "R", "-0805", 0.0, 0.0);
+    part(&mut a, "LED", "-5MM", 20.32, 0.0);
+    part(&mut a, "GND", "", 30.48, -10.16);
+    a.call("wires", &json!({"view": "sch", "kind": "net", "layer": 91, "pts": [[5.08, 0.0], [15.24, 0.0]]})).unwrap();
+    a.call("wires", &json!({"view": "sch", "kind": "net", "layer": 91, "pts": [[25.4, 0.0], [30.48, 0.0], [30.48, -7.62]]})).unwrap();
+    a
+}
+
+fn fb_list(a: &mut App) -> Vec<Value> {
+    a.call("fb_check", &Value::Null).unwrap()["differences"].as_array().unwrap().clone()
+}
+
+fn settle(a: &mut App, starts: &str, way: &str) {
+    let list = fb_list(a);
+    let found = list.iter().find(|d| d["key"].as_str().unwrap().starts_with(starts)).unwrap_or_else(|| panic!("no {starts} in {list:?}"));
+    assert!(found["ways"].as_array().unwrap().iter().any(|w| w["way"] == way), "{found}");
+    let key = found["key"].clone();
+    a.call("fb_fix", &json!({"key": key, "way": way})).unwrap();
+}
+
+fn element<'a>(a: &'a mut App, name: &str) -> &'a mut crate::xml::Node {
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    body.child_mut("elements").unwrap().children.iter_mut().find(|e| e.s("name") == name).unwrap()
+}
+
+/// Edits the board behind the schematic's back: a new value, a signal under
+/// another name, a lost element, and a pad connected that the schematic leaves open.
+fn spoil(a: &mut App) {
+    element(a, "LED1").set("value", "RED");
+    element(a, "R1").set("package", "NOSUCH");
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    let signals = &mut body.child_mut("signals").unwrap().children;
+    signals.iter_mut().find(|s| s.s("name") == "N$1").unwrap().set("name", "FOO");
+    let gnd = signals.iter_mut().find(|s| s.s("name") == "GND").unwrap();
+    gnd.children.insert(0, crate::xml::Node::new("contactref").with("element", "R1").with("pad", "1"));
+}
+
+#[test]
+fn the_annotation_check_finds_and_fixes_from_either_side() {
+    let mut a = lamp("fb");
+    assert_eq!(fb_list(&mut a), Vec::<Value>::new());
+    let consistent = |a: &App| {
+        let (s, b) = (a.project.sch.as_ref().unwrap().body(), a.project.brd.as_ref().unwrap().body());
+        nets::consistency(s, b)
+    };
+
+    // The schematic's word, all at once, and undone in one step.
+    spoil(&mut a);
+    let found = fb_list(&mut a).len();
+    assert!(found >= 4, "{:?}", consistent(&a));
+    assert_eq!(a.call("state", &Value::Null).unwrap()["differences"], found);
+    assert_eq!(a.call("fb_fix_all", &json!({"way": "sch"})).unwrap(), 0, "{:?}", consistent(&a));
+    let value = netlist_value(&a, "LED1");
+    assert_eq!(element(&mut a, "LED1").s("value"), value);
+    a.call("undo", &Value::Null).unwrap();
+    assert_eq!(fb_list(&mut a).len(), found);
+
+    // The board's word, one at a time.
+    settle(&mut a, "Worth", "brd");
+    assert_eq!(netlist_value(&a, "LED1"), "RED");
+    settle(&mut a, "Net", "brd");
+    let sch = a.project.sch.as_ref().unwrap().body();
+    assert!(sch.list("sheets")[0].list("nets").iter().any(|n| n.s("name") == "FOO"));
+    settle(&mut a, "Pad", "brd");
+    settle(&mut a, "Package", "sch");
+    assert_eq!(consistent(&a), Vec::<String>::new());
+
+    // A part renamed on one side only is recognised as such.
+    element(&mut a, "R1").set("name", "R7");
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    for c in body.child_mut("signals").unwrap().children.iter_mut().flat_map(|s| &mut s.children) {
+        if c.tag == "contactref" && c.s("element") == "R1" {
+            c.set("element", "R7");
+        }
+    }
+    settle(&mut a, "Renamed", "brd");
+    assert_eq!(consistent(&a), Vec::<String>::new());
+
+    // An element the board lost: put it back, or delete the part.
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    body.child_mut("elements").unwrap().children.retain(|e| e.s("name") != "R7");
+    for s in &mut body.child_mut("signals").unwrap().children {
+        s.children.retain(|c| !(c.tag == "contactref" && c.s("element") == "R7"));
+    }
+    settle(&mut a, "Missing", "sch");
+    assert_eq!(consistent(&a), Vec::<String>::new());
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    let spare = body.named("elements", "R7").unwrap().clone().with("name", "X1");
+    body.child_mut("elements").unwrap().children.push(spare);
+    assert_eq!(fb_list(&mut a), Vec::<Value>::new(), "an element nothing connects to is let be");
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    let gnd = body.child_mut("signals").unwrap().children.iter_mut().find(|s| s.s("name") == "GND").unwrap();
+    gnd.children.insert(0, crate::xml::Node::new("contactref").with("element", "X1").with("pad", "1"));
+    settle(&mut a, "Extra", "remove");
+    assert!(a.project.brd.as_ref().unwrap().body().named("elements", "X1").is_none());
+    let body = a.project.brd.as_mut().unwrap().body_mut();
+    body.child_mut("elements").unwrap().children.retain(|e| e.s("name") != "LED1");
+    settle(&mut a, "Missing", "brd");
+    assert!(a.project.sch.as_ref().unwrap().body().named("parts", "LED1").is_none());
+    assert_eq!(consistent(&a), Vec::<String>::new());
+}
+
+fn netlist_value(a: &App, name: &str) -> String {
+    let n = crate::model::netlist(a.project.sch.as_ref().unwrap().body());
+    n.parts.values().find(|p| p.0 == name).unwrap().1.clone()
+}
+
+#[test]
+fn board_edits_and_package_changes_keep_the_two_together() {
+    let mut a = lamp("fb-edits");
+    let wire = |a: &App| {
+        let b = a.project.brd.as_ref().unwrap().body();
+        b.named("signals", "N$1").unwrap().children.iter().find(|c| c.tag == "wire").unwrap().id
+    };
+    // Naming a signal on the board names its net in the schematic.
+    let id = wire(&a);
+    a.call("set", &json!({"view": "brd", "id": id, "key": "netname", "value": "SIG"})).unwrap();
+    let sch = a.project.sch.as_ref().unwrap().body();
+    assert!(sch.list("sheets")[0].list("nets").iter().any(|n| n.s("name") == "SIG"));
+    assert_eq!(fb_list(&mut a), Vec::<Value>::new());
+
+    // A part given another package keeps its place on the board.
+    run(&mut a, "brd", "MOVE R1 (12.7 7.62)");
+    let r = a.project.sch.as_ref().unwrap().body().list("sheets")[0].list("instances")[0].id;
+    a.call("set", &json!({"view": "sch", "id": r, "key": "device", "value": "-AXIAL"})).unwrap();
+    let e = element(&mut a, "R1");
+    assert_eq!(e.s("package"), "AXIAL-10");
+    assert_eq!((e.f("x"), e.f("y")), (12.7, 7.62));
+    assert_eq!(fb_list(&mut a), Vec::<Value>::new());
 }

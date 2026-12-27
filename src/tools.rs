@@ -98,13 +98,13 @@ pub fn frame_node(pts: &[Pt]) -> Result<Node, String> {
 pub struct Clip {
     pub board: bool,
     pub origin: Pt,
-    plain: Vec<Node>,
+    pub(crate) plain: Vec<Node>,
     /// Schematic parts with their instances, and the libraries they need.
-    parts: Vec<(Node, Vec<Node>)>,
-    libs: Vec<Node>,
+    pub(crate) parts: Vec<(Node, Vec<Node>)>,
+    pub(crate) libs: Vec<Node>,
     /// (container, name, class, items)
-    wires: Vec<(&'static str, String, String, Vec<Node>)>,
-    elements: Vec<Node>,
+    pub(crate) wires: Vec<(&'static str, String, String, Vec<Node>)>,
+    pub(crate) elements: Vec<Node>,
 }
 
 impl Clip {
@@ -219,53 +219,10 @@ pub fn paste(p: &mut Project, view: View, sheet: usize, clip: &Clip, at: Pt) -> 
             made.push(n.id);
             n
         };
-        let plain: Vec<Node> = clip.plain.iter().map(|n| fresh(n.clone(), &mut made)).collect();
         if view == View::Sch {
-            sheet_mut(body, sheet)?.ensure("plain").children.extend(plain);
-            for (part, instances) in &clip.parts {
-                let libname = part.s("library");
-                let lib = clip
-                    .libs
-                    .iter()
-                    .find(|l| l.s("name") == libname && l.s("urn") == part.s("library_urn"))
-                    .ok_or("A copied part has lost its library")?;
-                let mut part = part.clone();
-                part.renew_ids();
-                // Managed libraries keep their identity; others may need a new name.
-                if part.s("library_urn").is_empty() {
-                    let name = edit::import_device(body, lib, libname, part.s("deviceset"))?;
-                    part.set("library", name);
-                } else if !body.list("libraries").iter().any(|l| l.s("urn") == part.s("library_urn")) {
-                    body.ensure("libraries").children.push(lib.clone());
-                }
-                let old = part.s("name").to_string();
-                let prefix = old.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
-                let taken = body.named("parts", &old).is_some();
-                let name = if taken { next_name(&prefix, body.list("parts").iter().map(|x| x.s("name"))) } else { old };
-                part.set("name", &name);
-                body.ensure("parts").children.push(part);
-                for i in instances {
-                    let mut i = fresh(i.clone(), &mut made);
-                    i.set("part", &name);
-                    sheet_mut(body, sheet)?.ensure("instances").children.push(i);
-                }
-            }
-            for (container, name, class, items) in &clip.wires {
-                let items: Vec<Node> = items.iter().map(|n| fresh(n.clone(), &mut made)).collect();
-                let mut seg = Node::new("segment");
-                seg.children = items;
-                let tag = if *container == "nets" { "net" } else { "bus" };
-                // Numbered nets get new numbers; named ones keep theirs.
-                let name = if name.starts_with("N$") { "" } else { name.as_str() };
-                let mut n = Node::new(tag).with("name", name);
-                if tag == "net" {
-                    n.set("class", if class.is_empty() { "0" } else { class.as_str() });
-                }
-                n.children.push(seg);
-                sheet_mut(body, sheet)?.ensure(container).children.push(n);
-            }
-            nets::rebuild(body, sheet);
+            put_schematic(body, sheet, clip, &xf, &HashSet::new(), &mut made)?;
         } else {
+            let plain: Vec<Node> = clip.plain.iter().map(|n| fresh(n.clone(), &mut made)).collect();
             body.ensure("plain").children.extend(plain);
             if has_sch && !clip.elements.is_empty() {
                 return Err("Paste parts on the schematic; the board follows".into());
@@ -297,6 +254,124 @@ pub fn paste(p: &mut Project, view: View, sheet: usize, clip: &Clip, at: Pt) -> 
         }
         Ok(made)
     })
+}
+
+/// Puts schematic pieces on a sheet. `taken` are names the parts must avoid
+/// besides those in use. Gives back the old and new name of every part.
+pub(crate) fn put_schematic(
+    body: &mut Node,
+    sheet: usize,
+    clip: &Clip,
+    xf: &edit::Xf,
+    taken: &HashSet<String>,
+    made: &mut Vec<u64>,
+) -> Result<HashMap<String, String>, String> {
+    let fresh = |mut n: Node, made: &mut Vec<u64>| {
+        n.renew_ids();
+        edit::transform(&mut n, xf, false);
+        made.push(n.id);
+        n
+    };
+    let plain: Vec<Node> = clip.plain.iter().map(|n| fresh(n.clone(), made)).collect();
+    sheet_mut(body, sheet)?.ensure("plain").children.extend(plain);
+    let mut names = HashMap::new();
+    for (part, instances) in &clip.parts {
+        let libname = part.s("library");
+        let lib = clip
+            .libs
+            .iter()
+            .find(|l| l.s("name") == libname && l.s("urn") == part.s("library_urn"))
+            .ok_or("A copied part has lost its library")?;
+        let mut part = part.clone();
+        part.renew_ids();
+        // Managed libraries keep their identity; others may need a new name.
+        if part.s("library_urn").is_empty() {
+            let name = edit::import_device(body, lib, libname, part.s("deviceset"))?;
+            part.set("library", name);
+        } else {
+            merge_library(body, lib);
+        }
+        let old = part.s("name").to_string();
+        let prefix = old.trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
+        let used = |n: &str| body.named("parts", n).is_some() || taken.contains(n);
+        let name = if used(&old) {
+            next_name(&prefix, body.list("parts").iter().map(|x| x.s("name")).chain(taken.iter().map(String::as_str)))
+        } else {
+            old.clone()
+        };
+        part.set("name", &name);
+        body.ensure("parts").children.push(part);
+        for i in instances {
+            let mut i = fresh(i.clone(), made);
+            i.set("part", &name);
+            sheet_mut(body, sheet)?.ensure("instances").children.push(i);
+        }
+        names.insert(old, name);
+    }
+    // Numbered nets get new numbers, the same one for every piece of a net;
+    // named ones keep their names and so join a net of that name.
+    let mut highest = body
+        .list("sheets")
+        .iter()
+        .flat_map(|s| s.list("nets"))
+        .filter_map(|n| n.s("name").strip_prefix("N$").and_then(|v| v.parse::<usize>().ok()))
+        .max()
+        .unwrap_or(0);
+    let mut numbered: HashMap<&str, String> = HashMap::new();
+    for (container, name, class, items) in &clip.wires {
+        let items: Vec<Node> = items.iter().map(|n| fresh(n.clone(), made)).collect();
+        let mut seg = Node::new("segment");
+        seg.children = items;
+        let tag = if *container == "nets" { "net" } else { "bus" };
+        let name = if name.starts_with("N$") {
+            numbered
+                .entry(name.as_str())
+                .or_insert_with(|| {
+                    highest += 1;
+                    format!("N${highest}")
+                })
+                .clone()
+        } else {
+            name.clone()
+        };
+        let mut n = Node::new(tag).with("name", name);
+        if tag == "net" {
+            n.set("class", if class.is_empty() { "0" } else { class.as_str() });
+        }
+        n.children.push(seg);
+        sheet_mut(body, sheet)?.ensure(container).children.push(n);
+    }
+    nets::rebuild(body, sheet);
+    Ok(names)
+}
+
+/// Adds a managed library to a design, or whatever it lacks of one the design
+/// already has: a design keeps only the devices it uses.
+fn merge_library(body: &mut Node, from: &Node) {
+    let libs = body.ensure("libraries");
+    let Some(have) = libs.children.iter_mut().find(|l| l.s("urn") == from.s("urn")) else {
+        libs.children.push(from.clone());
+        return;
+    };
+    for list in &from.children {
+        if list.tag == "description" {
+            continue;
+        }
+        let into = have.ensure(&list.tag);
+        for item in &list.children {
+            match into.children.iter_mut().find(|c| c.s("name") == item.s("name") && c.s("urn") == item.s("urn")) {
+                None => into.children.push(item.clone()),
+                Some(old) if item.tag == "deviceset" => {
+                    for d in item.list("devices") {
+                        if old.named("devices", d.s("name")).is_none() {
+                            old.ensure("devices").children.push(d.clone());
+                        }
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
 }
 
 // ---------- smash ----------

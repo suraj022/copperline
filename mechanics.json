@@ -731,6 +731,34 @@
       "value": 40,
       "unit": "px",
       "estimated": true
+    },
+    {
+      "name": "check marks: pause after a change before checking again",
+      "group": "Checks",
+      "value": 0.7,
+      "unit": "s",
+      "estimated": true
+    },
+    {
+      "name": "check marks: closest board zoom when a finding is shown",
+      "group": "Checks",
+      "value": 40,
+      "unit": "px/mm",
+      "estimated": true
+    },
+    {
+      "name": "design block: stub kept on a pin whose net leaves the block",
+      "group": "Design blocks",
+      "value": 5.08,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "design block: gap below the board content for an inserted board part",
+      "group": "Design blocks",
+      "value": 10.16,
+      "unit": "mm",
+      "estimated": true
     }
   ]
 }

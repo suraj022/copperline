@@ -70,6 +70,7 @@ function extraMore(items) {
   if (S.view !== 'lib') {
     own.push(['Design blocks…', blocksDialog], ['Named groups…', groupsDialog], ['Selection filter…', filterDialog]);
     if (S.state.sch) own.push(['Assembly variants…', variantsDialog]);
+    if (S.state.sch && S.state.brd) own.push(['Compare schematic and board…', fbDialog]);
     own.push(['Drawing description…', descriptionDialog], ['Bring in a DXF drawing…', dxfImportDialog], ['Save as DXF…', dxfExport]);
   }
   if (S.view === 'brd' && S.state.brd) own.push(['3D view of the board', openView3d], ['Save as a 3D file (STEP)…', exportStep], ['Autodesk 3D models…', modelsDialog]);
@@ -140,10 +141,28 @@ function arrayDialog(ids) {
 
 // ---------- design blocks and groups ----------
 
-function saveBlockDialog(ids, at) {
+function saveBlockDialog(ids) {
   ask('Save as a design block', [{ key: 'name', label: 'Name', value: 'My block' }], async v => {
-    if (await act('block_save', { ids, x: at[0], y: at[1], name: v.name }) !== null) toast(`Saved. Insert it from More → Design blocks.`);
-  }, 'Save', 'A block is a piece of a design you can drop into any other one.');
+    const r = await act('block_save', { ids, name: v.name });
+    if (!r) return;
+    const kept = r.sch && r.brd ? 'with its schematic and board layout' : r.sch ? 'as schematic only' : 'as board layout only';
+    toast(`Saved ${kept}. Insert it from More → Design blocks.`);
+  }, 'Save', 'A block keeps the chosen parts with their wiring, schematic and board layout together, to drop into any design.');
+}
+
+// Shows a block under the pointer until a click puts it down.
+async function startBlock(name) {
+  cancel(false);
+  const r = await act('block_load', { name });
+  if (!r) return;
+  S.tool = 'paste';
+  S.selected.clear();
+  S.info = null;
+  S.ghost = { paste: true, block: name, prims: r.prims, rot: { turn: 0, mirror: false } };
+  renderChrome();
+  draw();
+  const other = S.view === 'brd' ? 'its schematic goes on a sheet of its own' : 'its board layout goes in below the board’s contents';
+  toast(r.sch && r.brd && S.state.sch && S.state.brd ? `Click to put it down; ${other}.` : 'Click to put it down.');
 }
 
 async function blocksDialog() {
@@ -154,9 +173,7 @@ async function blocksDialog() {
     const insert = e.target.closest('[data-block]'), drop = e.target.closest('[data-drop]');
     if (insert) {
       closeModal();
-      const r = await act('block_load', { name: insert.dataset.block });
-      if (r && r.board !== (S.view === 'brd')) return toast(`That block is for the ${r.board ? 'board' : 'schematic'}.`, true);
-      if (r) startPaste();
+      await startBlock(insert.dataset.block);
     }
     if (drop) { await act('block_delete', { name: drop.dataset.drop }); blocksDialog(); }
   };
@@ -322,7 +339,7 @@ function issuesHtml(list) {
   const open = list.filter(i => !i.approved).length, done = list.length - open;
   let h = list.length ? `<div class="muted" style="margin-bottom:8px">${open} item${open === 1 ? '' : 's'}${done ? `, ${done} accepted` : ''}. Click one to find it.</div>` : '<div>✓ No problems found.</div>';
   const order = list.map((i, k) => [i, k]).sort((a, b) => a[0].approved - b[0].approved).slice(0, 400);
-  h += order.map(([i, k]) => `<div class="issue ${i.approved ? 'accepted' : i.severity}" data-issue="${k}"><b>${esc(i.kind)}</b>${esc(i.message)}<button class="accept" data-accept="${k}">${i.approved ? 'Undo accept' : 'Accept'}</button></div>`).join('');
+  h += order.map(([i, k]) => `<div class="issue ${i.approved ? 'accepted' : i.severity}${k === Marks.at ? ' on' : ''}" data-issue="${k}"><b>${esc(i.kind)}</b>${esc(i.message)}<button class="accept" data-accept="${k}">${i.approved ? 'Undo accept' : 'Accept'}</button></div>`).join('');
   return h;
 }
 
@@ -334,6 +351,8 @@ document.addEventListener('click', async e => {
   if (await act('approve', { hash: issue.hash, on: !issue.approved }) === null) return;
   issue.approved = !issue.approved;
   renderPanel();
+  renderMarks();
+  draw();
 }, true);
 
 // ---------- keyboard shortcuts and help ----------

@@ -219,6 +219,7 @@ async function refresh(fit = false) {
   } else S.info = null;
   renderChrome();
   draw();
+  marksChanged();
 }
 
 // ---------- layout ----------
@@ -284,6 +285,12 @@ function renderChrome() {
   $('#sheets').classList.toggle('hidden', !$('#sheets').innerHTML);
   $('#hint').textContent = editing ? (HINTS[S.tool] || '') + (S.view === 'brd' && S.airwires ? `  ·  ${S.airwires} airwire${S.airwires > 1 ? 's' : ''} left` : '') : '';
   $('#gridinfo').textContent = editing ? `Grid ${+S.grid.toFixed(4)} mm (${+(S.grid / 0.0254).toFixed(2)} mil)` : '';
+  // Whether the schematic and board still match; only a pair has anything to say.
+  const fb = $('#fbstate'), differ = st.differences;
+  fb.classList.toggle('hidden', !editing || lib || differ == null);
+  fb.classList.toggle('bad', differ > 0);
+  fb.textContent = differ > 0 ? `F/B annotation: inconsistent (${differ})` : 'F/B annotation: active';
+  fb.title = differ > 0 ? 'The schematic and board differ. Click to see and fix the differences.' : 'The schematic and board match, and changes carry across. Click to check.';
   renderOptions();
   renderPanel();
 }
@@ -351,6 +358,7 @@ function renderPanel() {
   if (S.tab === 'check' && S.view !== 'lib') {
     const label = S.view === 'sch' ? 'Run electrical check (ERC)' : 'Run design rule check (DRC)';
     let h = `<button class="btn primary wide" data-act="check">${label}</button><div style="height:12px"></div>`;
+    if (S.state.sch && S.state.brd) h += '<button class="btn wide" data-act="fb">Compare schematic and board…</button><div style="height:12px"></div>';
     if (S.issues && S.issues.view === S.view) h += issuesHtml(S.issues.list);
     el.innerHTML = h;
     return;
@@ -649,6 +657,13 @@ async function finishWire(extra) {
 
 async function clickTool() {
   const t = S.tool, at = S.snap;
+  if (S.ghost?.block) {
+    // A block goes down once, and is left selected.
+    const made = await act('block_place', { name: S.ghost.block, x: at[0], y: at[1] });
+    cancel();
+    if (made?.length) await select(made);
+    return;
+  }
   if (S.ghost?.paste) {
     if (await act('paste', { x: at[0], y: at[1] }) === null) cancel();
     return;
@@ -1086,6 +1101,7 @@ async function openDesign(path, view) {
     draw();
     message('');
     if (r.note) toast(r.note, true);
+    await fbWarn();
   } catch (e) {
     message('');
     toast(String(e), true);
@@ -1155,7 +1171,10 @@ async function runCheck() {
     const list = await call(cmd);
     S.issues = { view: S.view, list };
     S.tab = 'check';
+    Marks.at = -1;
     renderPanel();
+    renderMarks();
+    draw();
     message(`${cmd.toUpperCase()}: ${list.length} item${list.length === 1 ? '' : 's'}`);
   } catch (e) { toast(String(e), true); }
 }
@@ -1177,9 +1196,11 @@ async function goIssue(k) {
   if (S.view === 'sch' && i.sheet !== S.sheet) { S.sheet = i.sheet; await refresh(); }
   painter.view.x = i.x;
   painter.view.y = i.y;
-  painter.view.k = Math.max(painter.view.k, 14);
+  painter.view.k = Math.max(painter.view.k, S.view === 'sch' ? 14 : 40);
   S.selected = new Set(await call('pick', { x: i.x, y: i.y, tol: 0.3 }).then(ids => ids.slice(0, 1)));
-  draw();
+  S.info = S.selected.size ? await call('info', { id: [...S.selected][0] }).catch(() => null) : null;
+  renderChrome();
+  showMark(k);
 }
 
 const actions = {
@@ -1197,6 +1218,7 @@ const actions = {
   makepart: makePartDialog,
   close: closeModal,
   undo: () => act('undo'), redo: () => act('redo'),
+  fb: () => fbDialog(),
   save: () => save(), check: runCheck, export: () => exportDialog(), image: saveImage,
   theme: () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light', true),
   makeboard: async () => { await act('board'); fitView(); draw(); },

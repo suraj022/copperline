@@ -330,3 +330,48 @@ these: `bin/eagle_en.htm`. The settings page carries the ones this app can act
 on; its own choices for wheel zoom, pinch speed, click reach (the original
 uses a share of the view) and grid spacing (the original hides a grid finer
 than 5 px, this one thins it) are estimates.
+
+## Check findings on the drawing
+
+The rebuild's own design. Every ERC or DRC finding that is not accepted is
+ringed where it happens (red for errors, amber for airwires), at the nearest
+place between the two pieces of copper for a clearance or overlap. A small bar,
+or F8 and Shift+F8, steps through them. The check runs again by itself after a
+change. A difference between schematic and board has no place, so no ring.
+
+## Design blocks
+
+The original says a design block may hold a board and a schematic and pastes all
+of it that the open design can take; settings such as design rules stay those of
+the open drawing; the board part of one placed from the schematic goes below the
+existing content, and placed from the board its schematic is added on new
+sheets. Source: `bin/eagle_en.htm` (PASTE, pasting a design block).
+
+The rebuild gathers both sides from a selection made on either one: the chosen
+parts, nets that run only between them (power symbols come too), and traces that
+reach their pads and no others. A chosen pin whose net also runs to parts left
+behind keeps that net name on a 5.08 mm stub (estimated). Parts that clash are
+renumbered, numbered nets get new numbers, named nets join those of the same
+name. One undo removes both sides. Differences: pieces from several sheets go
+onto one sheet, and the gap of 10.16 mm below the board is an estimate. Blocks
+are this app's own `.block` files, not the original's `.dbl`.
+
+## Forward and back annotation check
+
+In the original a board and schematic must hold equivalent parts and nets. An
+element with no pads, or with pads none of which is connected, is tolerated, as
+are signals that reach no pad. It only reports differences; they are put right by
+hand (NAME, VALUE, PINSWAP, REPLACE), and while there are any, annotation is off.
+On the board, deleting an airwire, adding a part with pads and SIGNAL are refused
+while the schematic is loaded. Source: `bin/eagle_en.htm` (Forward&Back
+Annotation, Consistency Check).
+
+The rebuild compares both ways by those rules and, unlike the original, offers
+fixes: one difference at a time or all from one side, each as one undo step. A
+part recognised under another name (same package, value and connections, with
+only one candidate) is renamed rather than replaced. Where only one side can be
+trusted to be changed safely, only that fix is offered. Renaming a signal on the
+board renames its net; a part given another package keeps its place. A pair
+that does not match shows the list when opened, and changes are still carried
+across (the original would switch that off).
+

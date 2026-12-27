@@ -296,7 +296,9 @@ class Graphics {
 
   // All the words that may be asked for, set side by side on one sheet.
   setWords(list) {
-    const gl = this.gl, sheet = document.createElement('canvas'), ctx = sheet.getContext('2d');
+    // A sheet kept in ordinary memory: handing the chip a canvas it drew itself
+    // came out as solid black boxes on some graphics drivers.
+    const gl = this.gl, sheet = document.createElement('canvas'), ctx = sheet.getContext('2d', { willReadFrequently: true });
     const font = `600 ${WORD}px system-ui, sans-serif`, height = Math.ceil(WORD * 1.4);
     const limit = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     ctx.font = font;
@@ -326,11 +328,27 @@ class Graphics {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+    const pixels = new Uint8Array(ctx.getImageData(0, 0, sheet.width, sheet.height).data.buffer);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sheet.width, sheet.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.atlas = { texture, places, size: [sheet.width, sheet.height] };
+    if (!this.clearCorner(texture)) this.noWords = true;
+  }
+
+  // Whether the blank corner of a sheet of words reads back as blank. Where it
+  // does not, the names are written with the ordinary canvas instead.
+  clearCorner(texture) {
+    const gl = this.gl, frame = gl.createFramebuffer(), pixel = new Uint8Array(4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    const whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    if (whole) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(frame);
+    return whole && pixel[3] === 0;
   }
 
   // Each entry is [x, y, size, word, drop, angle], in pixels and radians.

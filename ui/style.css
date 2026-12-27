@@ -132,6 +132,16 @@ main#editor { flex: 1; display: flex; min-height: 0; }
 .issue { padding: 8px 10px; border-radius: 9px; background: var(--panel2); margin-bottom: 6px; cursor: pointer; border-left: 3px solid #d9a21b; }
 .issue.error { border-left-color: #e0524a; }
 .issue:hover { background: var(--accent-soft); }
+.issue.on { background: var(--accent-soft); outline: 1px solid var(--accent); }
+#marks { left: 50%; bottom: 58px; transform: translateX(-50%); padding: 5px 8px; max-width: min(560px, 80%); }
+.marksrow { display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; }
+.marksrow button { min-width: 26px; padding: 2px 7px; border-radius: 7px; color: var(--muted); font-size: 16px; line-height: 1.2; }
+.marksrow button:hover { background: var(--accent-soft); color: var(--accent); }
+.markssay { padding: 4px 6px 2px; font-size: 12.5px; text-align: center; }
+.markssay b { color: #e0524a; margin-right: 4px; }
+.markssay.warning b { color: #d9a21b; }
+#marktip { padding: 7px 10px; max-width: 320px; font-size: 12.5px; pointer-events: none; z-index: 5; }
+#marktip b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .issue.accepted { border-left-color: var(--line); opacity: .55; }
 .issue .accept { float: right; margin-top: -2px; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 11px; }
 .issue .accept:hover { color: var(--accent); }
@@ -268,3 +278,15 @@ pre.code { overflow: auto; background: var(--canvas); border: 1px solid var(--li
 .folder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
 #setpage > .btn { margin-bottom: 10px; }
 .card .buttons .spacer { flex: 1; }
+
+/* The schematic and board check */
+.fblist { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; flex: 1; min-height: 0; padding-right: 4px; }
+.fbrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
+.fbtext { flex: 1 1 300px; user-select: text; -webkit-user-select: text; }
+.fbways { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.fbgood { flex: 1; display: grid; place-items: center; min-height: 80px; color: var(--muted); }
+#fbstate { display: flex; align-items: center; gap: 6px; font-size: inherit; color: inherit; cursor: pointer; }
+#fbstate::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #3fbf7f; }
+#fbstate:hover { color: var(--text); }
+#fbstate.bad { color: #e5534b; font-weight: 600; }
+#fbstate.bad::before { background: #e5534b; }

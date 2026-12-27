@@ -8,7 +8,7 @@ use crate::edit::{self, Project, View};
 use crate::geom::*;
 use crate::model::*;
 use crate::xml::Node;
-use crate::{autodesk, cam, dxf, models3d, nets, rats, route, scene, step, three, tools, xml};
+use crate::{autodesk, blocks, cam, dxf, fb, models3d, nets, rats, route, scene, step, three, tools, xml};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -73,6 +73,12 @@ pub fn call(app: &mut App, cmd: &str, a: &Value, v: View, sheet: usize) -> Resul
             done()
         }
         "array" => Ok(json!(array(&mut app.project, v, sheet, a)?)),
+        "fb_check" => Ok(fb::report(&app.project)),
+        "fb_fix" => {
+            fb::fix(&mut app.project, text(a, "key"), text(a, "way"))?;
+            done()
+        }
+        "fb_fix_all" => Ok(json!(fb::fix_all(&mut app.project, text(a, "way"))?)),
         "blocks" => {
             let mut names: Vec<String> = std::fs::read_dir(blocks(app))
                 .into_iter()
@@ -84,17 +90,22 @@ pub fn call(app: &mut App, cmd: &str, a: &Value, v: View, sheet: usize) -> Resul
             Ok(json!(names))
         }
         "block_save" => {
-            let at = (number(a, "x"), number(a, "y"));
-            let clip = tools::copy(&app.project, v, sheet, &id_list(a), at)?;
+            let block = blocks::gather(&app.project, v, sheet, &id_list(a))?;
             let path = block_path(app, text(a, "name"))?;
             std::fs::create_dir_all(blocks(app)).map_err(|e| e.to_string())?;
-            std::fs::write(path, clip.to_node().to_document()).map_err(|e| format!("Could not save the block: {e}"))?;
-            done()
+            std::fs::write(path, block.to_node().to_document()).map_err(|e| format!("Could not save the block: {e}"))?;
+            Ok(json!({"sch": block.sch.is_some(), "brd": block.brd.is_some()}))
         }
+        // What to show under the pointer before the block is put down.
         "block_load" => {
-            let body = std::fs::read_to_string(block_path(app, text(a, "name"))?).map_err(|e| format!("Could not read the block: {e}"))?;
-            app.clip = tools::Clip::from_node(&xml::Node::parse(&body)?);
-            Ok(json!({"board": app.clip.board}))
+            let block = read_block(app, text(a, "name"))?;
+            let prims = blocks::preview(&block, v)?;
+            Ok(json!({"sch": block.sch.is_some(), "brd": block.brd.is_some(), "prims": prims}))
+        }
+        "block_place" => {
+            let block = read_block(app, text(a, "name"))?;
+            let at = (number(a, "x"), number(a, "y"));
+            Ok(json!(blocks::place(&mut app.project, v, sheet, &block, at)?))
         }
         "block_delete" => {
             std::fs::remove_file(block_path(app, text(a, "name"))?).map_err(|e| e.to_string())?;
@@ -319,6 +330,11 @@ fn block_path(app: &App, name: &str) -> Result<PathBuf, String> {
     Ok(blocks(app).join(format!("{name}.block")))
 }
 
+fn read_block(app: &App, name: &str) -> Result<blocks::Block, String> {
+    let body = std::fs::read_to_string(block_path(app, name)?).map_err(|e| format!("Could not read the block: {e}"))?;
+    Ok(blocks::Block::from_node(&xml::Node::parse(&body)?))
+}
+
 // ---------- pins to nets and busses ----------
 
 /// Unconnected pins of the chosen parts: (part, gate, pin name, point, the
@@ -348,7 +364,7 @@ fn loose_pins(sch: &Node, sheet: usize, ids: &[u64]) -> Vec<(String, String, Str
 }
 
 /// A short net from a pin, with its name written at the far end.
-fn stub(name: &str, part: &str, gate: &str, pin: &str, from: Pt, to: Pt, away: Pt) -> Node {
+pub(crate) fn stub(name: &str, part: &str, gate: &str, pin: &str, from: Pt, to: Pt, away: Pt) -> Node {
     let mut seg = Node::new("segment");
     seg.children.push(Node::new("pinref").with("part", part).with("gate", gate).with("pin", pin));
     seg.children.push(wire(from, to, NET_WIDTH, 91));

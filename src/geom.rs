@@ -216,6 +216,63 @@ impl Shape {
         let d = self.edges().map(|(a, b)| seg_point(a, b, p)).fold(f64::MAX, f64::min);
         (d - self.r).max(0.0)
     }
+    /// Where this shape and another come closest, or run into each other: the
+    /// place to point at. Along two parallel sides it is the middle of the
+    /// stretch.
+    pub fn spot(&self, o: &Shape) -> Pt {
+        let mean = |points: &[Pt]| {
+            let n = points.len() as f64;
+            (points.iter().map(|p| p.0).sum::<f64>() / n, points.iter().map(|p| p.1).sum::<f64>() / n)
+        };
+        let within: Vec<Pt> = [(self, o), (o, self)]
+            .iter()
+            .filter(|(_, area)| area.pts.len() > 2)
+            .flat_map(|(shape, area)| shape.pts.iter().copied().filter(|&p| inside(&area.pts, p)))
+            .collect();
+        let near = |a: Pt, b: Pt, p: Pt| {
+            let d = sub(b, a);
+            let l = d.0 * d.0 + d.1 * d.1;
+            let t = if l < 1e-18 { 0.0 } else { (((p.0 - a.0) * d.0 + (p.1 - a.1) * d.1) / l).clamp(0.0, 1.0) };
+            (a.0 + d.0 * t, a.1 + d.1 * t)
+        };
+        let mut crossings = vec![];
+        // Pairs of points, one on each skeleton, as far apart as the closest.
+        let (mut best, mut pairs) = (f64::MAX, vec![]);
+        for (a, b) in self.edges() {
+            for (c, d) in o.edges() {
+                if segs_cross(a, b, c, d) {
+                    let (r, s) = (sub(b, a), sub(d, c));
+                    let t = ((c.0 - a.0) * s.1 - (c.1 - a.1) * s.0) / (r.0 * s.1 - r.1 * s.0);
+                    crossings.push((a.0 + r.0 * t, a.1 + r.1 * t));
+                }
+                for (p, q) in [(near(a, b, c), c), (near(a, b, d), d), (a, near(c, d, a)), (b, near(c, d, b))] {
+                    let apart = dist(p, q);
+                    if apart < best - 1e-6 {
+                        (best, pairs) = (apart, vec![(p, q)]);
+                    } else if apart <= best + 1e-6 {
+                        pairs.push((p, q));
+                    }
+                }
+            }
+        }
+        if !crossings.is_empty() {
+            return mean(&crossings[..1]);
+        }
+        if !within.is_empty() {
+            return mean(&within);
+        }
+        if pairs.is_empty() {
+            return self.pts.first().copied().unwrap_or_default();
+        }
+        let p = mean(&pairs.iter().map(|p| p.0).collect::<Vec<_>>());
+        let q = mean(&pairs.iter().map(|p| p.1).collect::<Vec<_>>());
+        if best < 1e-9 {
+            return p;
+        }
+        // Half way across the gap between the two surfaces.
+        let along = (self.r + (best - self.r - o.r) / 2.0).clamp(0.0, best) / best;
+        (p.0 + (q.0 - p.0) * along, p.1 + (q.1 - p.1) * along)
+    }
     /// Gap between two shapes; zero when they touch or overlap.
     pub fn gap(&self, o: &Shape) -> f64 {
         if o.pts.len() > 2 && self.pts.iter().any(|p| inside(&o.pts, *p)) {

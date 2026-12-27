@@ -54,8 +54,18 @@ impl Project {
     /// Runs one change as an undoable step, keeping the board in step with the
     /// schematic. A change that fails leaves everything as it was.
     pub fn change<T>(&mut self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
+        self.changed(true, f)
+    }
+
+    /// Like `change`, for one that writes both files itself, so nothing is to be
+    /// carried from the schematic to the board.
+    pub fn change_both<T>(&mut self, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
+        self.changed(false, f)
+    }
+
+    fn changed<T>(&mut self, carry: bool, f: impl FnOnce(&mut Project) -> Result<T, String>) -> Result<T, String> {
         let snap = (self.sch.clone(), self.brd.clone());
-        let before = snap.0.as_ref().map(|d| netlist(d.body()));
+        let before = snap.0.as_ref().filter(|_| carry).map(|d| netlist(d.body()));
         match f(self) {
             Ok(v) => {
                 if let (Some(sch), Some(brd), Some(before)) = (&self.sch, &mut self.brd, &before) {
@@ -975,10 +985,15 @@ pub fn set_property(p: &mut Project, view: View, sheet: usize, id: u64, k: &str,
                         }
                     }
                 } else if let Some(ss) = body.child_mut("signals") {
+                    let mut old = None;
                     if let Some(s) = ss.children.iter_mut().find(|s| s.find(id).is_some()) {
+                        old = Some(s.s("name").to_string());
                         s.set("name", v);
                     }
                     nets::merge_named(&mut ss.children);
+                    if let (Some(s), Some(old)) = (sch.as_mut(), old.filter(|o| o != v)) {
+                        back_rename(s.body_mut(), &old, v)?;
+                    }
                 }
             }
             (_, "class") => {
@@ -1072,7 +1087,27 @@ fn turn_part(p: &mut Project, view: View, sheet: usize, id: u64, v: &str) -> Res
     })
 }
 
-fn rename_part(sch: &mut Node, old: &str, new: &str) {
+/// Carries a signal's new name back to the net of the same old name.
+fn back_rename(sch: &mut Node, old: &str, new: &str) -> Result<(), String> {
+    let named = |sch: &Node| sch.list("sheets").iter().flat_map(|s| s.list("nets")).any(|n| n.s("name") == old);
+    if !named(sch) {
+        if netlist(sch).pads.values().any(|n| n == old) {
+            return Err(format!("The name {old} comes from a supply pin. Change it in the schematic."));
+        }
+        return Ok(());
+    }
+    if let Some(sheets) = sch.child_mut("sheets") {
+        for ns in sheets.children.iter_mut().filter_map(|s| s.child_mut("nets")) {
+            for n in ns.children.iter_mut().filter(|n| n.s("name") == old) {
+                n.set("name", new);
+            }
+            nets::merge_named(&mut ns.children);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn rename_part(sch: &mut Node, old: &str, new: &str) {
     if let Some(ps) = sch.child_mut("parts") {
         for x in ps.children.iter_mut().filter(|x| x.s("name") == old) {
             x.set("name", new);

@@ -329,7 +329,7 @@ fn free_spot(brd: &Node, size: (f64, f64)) -> Pt {
 }
 
 /// Adds an element for a part, using the package stored in `source`.
-fn add_element(brd: &mut Node, source: &Node, name: &str, value: &str, libname: &str, urn: &str, package: &str) {
+pub(crate) fn add_element(brd: &mut Node, source: &Node, name: &str, value: &str, libname: &str, urn: &str, package: &str) {
     let Some(l) = lib(source, libname, urn) else { return };
     import_package(brd, l, libname, urn, package);
     let rules = Rules::of(Some(brd));
@@ -347,7 +347,7 @@ fn add_element(brd: &mut Node, source: &Node, name: &str, value: &str, libname: 
     brd.ensure("elements").children.push(e);
 }
 
-fn signal_mut<'a>(brd: &'a mut Node, name: &str) -> &'a mut Node {
+pub(crate) fn signal_mut<'a>(brd: &'a mut Node, name: &str) -> &'a mut Node {
     let signals = brd.ensure("signals");
     let i = match signals.children.iter().position(|s| s.s("name") == name) {
         Some(i) => i,
@@ -359,14 +359,34 @@ fn signal_mut<'a>(brd: &'a mut Node, name: &str) -> &'a mut Node {
     &mut signals.children[i]
 }
 
+/// Gives an element another package without moving it.
+pub(crate) fn swap_package(brd: &mut Node, sch: &Node, element: &str, libname: &str, urn: &str, package: &str) {
+    let Some(l) = lib(sch, libname, urn) else { return };
+    import_package(brd, l, libname, urn, package);
+    let elements = brd.child_mut("elements").into_iter().flat_map(|e| &mut e.children);
+    for e in elements.filter(|e| e.s("name") == element) {
+        e.set("library", libname);
+        e.set("package", package);
+        e.attrs.retain(|a| !matches!(a.0.as_str(), "library_urn" | "package3d_urn"));
+        if !urn.is_empty() {
+            e.set("library_urn", urn);
+        }
+    }
+}
+
 /// Applies what changed in the schematic (`before` to `after`) to the board,
 /// leaving everything else on the board alone.
 pub fn annotate(brd: &mut Node, sch: &Node, before: &Netlist, after: &Netlist) {
     let element_names: HashSet<String> = brd.list("elements").iter().map(|e| e.s("name").to_string()).collect();
-    // Parts that went away or changed package.
+    // A part that changed package keeps its element where it is.
     for (id, old) in &before.parts {
-        let gone = after.parts.get(id).is_none_or(|n| n.4 != old.4 || n.2 != old.2);
-        if gone {
+        if let Some(n) = after.parts.get(id).filter(|n| n.4 != old.4 || n.2 != old.2) {
+            swap_package(brd, sch, &old.0, &n.2, &n.3, &n.4);
+        }
+    }
+    // Parts that went away.
+    for (id, old) in &before.parts {
+        if !after.parts.contains_key(id) {
             if let Some(es) = brd.child_mut("elements") {
                 es.children.retain(|e| e.s("name") != old.0);
             }
@@ -484,33 +504,5 @@ pub fn board_from(sch: &Node, (width, height): (f64, f64)) -> Doc {
 
 /// Differences between the two files, in plain words.
 pub fn consistency(sch: &Node, brd: &Node) -> Vec<String> {
-    let n = netlist(sch);
-    let con = board::contacts(brd);
-    let elements: HashMap<&str, &Node> = brd.list("elements").iter().map(|e| (e.s("name"), e)).collect();
-    let mut out = vec![];
-    for (id, p) in &n.parts {
-        let Some(e) = elements.get(p.0.as_str()) else {
-            out.push(format!("Part {} is in the schematic but not on the board", p.0));
-            continue;
-        };
-        if e.s("package") != p.4 {
-            out.push(format!("{} has package {} on the board but {} in the schematic", p.0, e.s("package"), p.4));
-        }
-        if e.s("value") != p.1 {
-            out.push(format!("{} has a different value on the board ({} / {})", p.0, e.s("value"), p.1));
-        }
-        for ((pid, pad), net) in &n.pads {
-            if pid == id {
-                let on_board = con.get(&(p.0.clone(), pad.clone()));
-                if on_board != Some(net) {
-                    out.push(format!(
-                        "{} pad {pad} is on net {net} in the schematic but {} on the board",
-                        p.0,
-                        on_board.map(String::as_str).unwrap_or("unconnected")
-                    ));
-                }
-            }
-        }
-    }
-    out
+    crate::fb::check(sch, brd).iter().map(crate::fb::Difference::message).collect()
 }

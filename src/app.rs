@@ -360,6 +360,8 @@ impl App {
             "dirty": p.dirty,
             "undo": !p.undo.is_empty(),
             "redo": !p.redo.is_empty(),
+            // How far the schematic and board disagree; nothing with only one open.
+            "differences": p.sch.as_ref().zip(p.brd.as_ref()).map(|(s, b)| crate::fb::check(s.body(), b.body()).len()),
             "lib": p.lib.as_ref().map(|d| json!({
                 "name": d.path.as_deref().map(stem).unwrap_or_else(|| "new library".into()),
                 "dirty": p.lib_dirty,
