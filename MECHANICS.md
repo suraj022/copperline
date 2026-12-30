@@ -133,6 +133,19 @@ routing, and reading the old binary file format.
 
 - Gerber RS-274X in mm and Excellon drill; which layers go into each file
   follows `examples/cam/examples/example_2_layer.cam`.
+- A JSON `.cam` job can be followed instead: its own file names, layers, drill
+  split and parts lists are used. Drawing (PDF) outputs, mirrored, rotated,
+  offset and negative outputs, and inner layers the board lacks are left out.
+
+## Lettering and copper areas, matched to the original's factory files
+
+- A letter's ink, pen included, is exactly the text height tall.
+- Letters have their own widths, in ninths of the height: 0.5 for dots, colons
+  and `i`; 1.5 `l`; 1 for `I 1 ( ) [ ] " j`; 2 `f r t { }`; 3 `C E F J L`;
+  6 `A M m w @`; 7 `W`; 5 for other capitals, digits and `_ & # % Ω`; 4 for the
+  rest. The gap between letters is 2/9 and a space is 0.6 of the height.
+- A solid copper area does not squeeze through a gap narrower than its line
+  width; what that cuts off is treated as a loose island.
 
 ## The rebuild's own choices (not from the original)
 
@@ -290,6 +303,22 @@ How this app does them (its own choices, to be checked against the original):
   vias and does not push other traces.
 - The old trace is removed only when it is a plain run with no branch or pad
   between the two ends of the new one.
+- A run dragged nearly into line with a parallel run of its trace, or with the
+  pad it leads to, snaps into line (within the trace's width, or the pointer's
+  reach up to 0.5 mm). Pieces that then carry straight on from each other become
+  one, also after laying a route.
+- While routing, one airwire runs from the pointer to the nearest part of the
+  signal not yet joined.
+- Space while routing spawns a via to the next layer under the pointer. It
+  follows the pointer and nothing is placed until a left click, which lays the
+  trace to it, puts the via there and carries on from it on the new layer.
+- The carried via snaps to a connect point (a pad, via or trace end of the part
+  of the signal not yet joined) from three times the click reach away. A click
+  there finishes the route; a through-hole pad or via there gets no second via.
+- A highlight fades the rest of the drawing (by 0.7) and leaves the view where
+  it is.
+- A width or drill picked by hand is kept: for the net class that set it, or as
+  the size for all routing.
 
 Not built: push routing, differential pairs, routing several signals at once,
 and the slice tool.
@@ -375,3 +404,18 @@ board renames its net; a part given another package keeps its place. A pair
 that does not match shows the list when opened, and changes are still carried
 across (the original would switch that off).
 
+
+## SMD pad corners
+
+A pad's corner radius is a share (0 to 1) of half its shorter side. The board's
+rules hold the share (`srRoundness`) with a smallest and largest radius
+(`srMinRoundness`, `srMaxRoundness`); the names and the 0 to 1 scale are the
+original's. How the three combine is **not confirmed**: the rebuild applies them
+only when the share is above 0, keeps the radius within the limits (a largest of
+0 means no limit), and never makes a pad less round than its part drew it.
+
+The slider in the Properties panel gives every SMD pad exactly its share. That
+is marked by `srExactRoundness`, a setting of the rebuild's own; the original
+ignores it and so keeps any pad its part drew rounder. "Back to each part's own"
+sets the share and limits to 0. Copper, solder mask, paste, checks, preview and
+3D all use the same radius.

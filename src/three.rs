@@ -108,7 +108,7 @@ fn body_of(pkg: &Node) -> Option<(Vec<Pt>, bool)> {
         .filter_map(|c| match c.tag.as_str() {
             "pad" => Some(vec![(c.f("x"), c.f("y"))]),
             "smd" => {
-                let s = board::smd_shape(c, &Place::default(), 0.0).bbox();
+                let s = board::smd_shape(c, &Place::default(), 0.0, &crate::model::Rules::of(None)).bbox();
                 Some(vec![(s.0, s.1), (s.2, s.3)])
             }
             _ => None,

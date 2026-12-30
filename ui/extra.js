@@ -209,7 +209,7 @@ function groupsDialog() {
 }
 
 function filterDialog() {
-  modal(`<h2>Selection filter</h2><div class="muted">Clicking and box-selecting only pick the ticked kinds. Tick nothing to pick everything.</div><div class="stack" style="margin-top:12px">${KINDS.map(([k, l]) => `<label class="row"><input type="checkbox" value="${k}" ${S.filter.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div><div class="buttons"><button class="btn" data-clear>Pick everything</button><button class="btn primary" data-apply>OK</button></div>`);
+  modal(`<h2>Selection filter</h2><div class="muted">Clicking and box-selecting only pick the ticked kinds. Tick nothing to pick everything.</div><div class="stack" style="margin-top:12px">${KINDS.map(([k, l]) => `<label class="check"><input type="checkbox" value="${k}" ${S.filter.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div><div class="buttons"><button class="btn" data-clear>Pick everything</button><button class="btn primary" data-apply>OK</button></div>`);
   $('#modalcard').onclick = e => {
     if (e.target.closest('[data-clear]')) S.filter = [];
     else if (e.target.closest('[data-apply]')) S.filter = [...$('#modalcard').querySelectorAll('input:checked')].map(i => i.value);
@@ -322,14 +322,28 @@ const EXPORTS = [['copper', 'Copper layers'], ['profile', 'Board outline and mil
 
 function exportDialog() {
   const chosen = stored('exports', EXPORTS.map(e => e[0]));
-  modal(`<h2>Factory files</h2><div class="stack">${EXPORTS.map(([k, l]) => `<label class="row"><input type="checkbox" value="${k}" ${chosen.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div><div class="buttons"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-go>Choose a folder…</button></div>`);
+  modal(`<h2>Factory files</h2><div class="stack">${EXPORTS.map(([k, l]) => `<label class="check"><input type="checkbox" value="${k}" ${chosen.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div><div class="section" style="margin-top:14px">Or follow a CAM job</div><div class="muted">The job says which files to make and what to call them.</div><div class="row" style="margin-top:8px"><button class="btn hidden" data-job="found"></button><button class="btn" data-job="pick">Choose a CAM job…</button></div><div class="buttons"><button class="btn" data-act="close">Cancel</button><button class="btn" data-go="folder">Save to a folder…</button><button class="btn primary" data-go="zip">Save as a zip…</button></div>`);
+  let found = null;
+  call('cam_found').then(path => {
+    const button = $('#modalcard [data-job="found"]');
+    if (!path || !button) return;
+    found = path;
+    button.textContent = `Run ${path.split(/[\\/]/).pop()}…`;
+    button.classList.remove('hidden');
+  }).catch(() => {});
   $('#modalcard').onclick = async e => {
-    if (!e.target.closest('[data-go]')) return;
+    const job = e.target.closest('[data-job]');
+    if (job) {
+      closeModal();
+      return exportJob(job.dataset.job === 'found' ? found : null);
+    }
+    const go = e.target.closest('[data-go]');
+    if (!go) return;
     const groups = [...$('#modalcard').querySelectorAll('input:checked')].map(i => i.value);
     if (!groups.length) return toast('Tick at least one.', true);
     keep('exports', groups);
     closeModal();
-    await exportFiles(groups);
+    await (go.dataset.go === 'zip' ? exportZip : exportFiles)(groups);
   };
 }
 
@@ -408,4 +422,46 @@ function helpDialog() {
     <h3>Keys</h3><table class="help">${rows([...tools, ['R / X', 'Rotate / mirror the selection'], ['B', 'Change the bend of wires'], ['Del', 'Delete'], ['/', 'Type a command'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo'], ['Ctrl+C X V', 'Copy, cut, paste'], ['Ctrl+S', 'Save'], ['Ctrl+,', 'Settings']])}</table>
     <h3>Commands</h3><p class="muted">Type after pressing /. Examples: ADD R · MOVE R1 (10 20) · GRID 0.5mm · UNITS mil · RATSNEST · DRC · 3D · STEP · ERC · MARK · ARRAY · PINBREAKOUT · PINTOBUS · POLYGONIZE · VARIANT · ASSIGN F3 'GRID 50mil'</p>
     <div class="buttons"><button class="btn primary" data-act="close">Close</button></div>`, true);
+}
+
+// ---------- SMD pad corners ----------
+
+const cornersNote = exact => exact ? 'Every SMD pad on the board has these corners.' : 'Each pad has the corners its part drew. Move the slider to set them all.';
+
+function cornersBox() {
+  const { percent, exact } = S.corners;
+  return `<div class="section" style="margin-top:20px">SMD pad corners</div>
+    <div class="corners"><input type="range" id="corners" min="0" max="100" step="5" value="${percent}" aria-label="SMD pad roundness"><output id="cornersvalue">${percent}%</output></div>
+    <div class="muted" id="cornersnote">${cornersNote(exact)}</div>
+    <button class="btn" id="cornersreset" style="margin-top:8px" ${exact || percent ? '' : 'disabled'}>Back to each part's own</button>`;
+}
+
+// The newest slider position still to be shown; one drawing is asked for at a time.
+let cornersWanted = null, cornersDrawing = false;
+
+async function cornersShow() {
+  if (cornersDrawing) return;
+  cornersDrawing = true;
+  try {
+    while (cornersWanted !== null) {
+      const corners = cornersWanted;
+      cornersWanted = null;
+      const sc = await call('scene', { corners });
+      painter.setScene(sc.prims);
+      draw();
+    }
+  } finally { cornersDrawing = false; }
+}
+
+function cornersWire(el) {
+  const slider = el.querySelector('#corners');
+  if (!slider) return;
+  slider.oninput = () => {
+    el.querySelector('#cornersvalue').textContent = `${slider.value}%`;
+    el.querySelector('#cornersnote').textContent = cornersNote(true);
+    cornersWanted = +slider.value;
+    cornersShow();
+  };
+  slider.onchange = () => { cornersWanted = null; act('set_pad_corners', { percent: +slider.value }); };
+  el.querySelector('#cornersreset').onclick = () => act('set_pad_corners', { percent: null });
 }

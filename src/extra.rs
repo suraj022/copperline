@@ -239,6 +239,20 @@ pub fn call(app: &mut App, cmd: &str, a: &Value, v: View, sheet: usize) -> Resul
             let files = cam::export_some(brd, Path::new(text(a, "folder")), &app.name(), &want)?;
             Ok(json!(files.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()))
         }
+        // A CAM job lying beside the board, the one of its own name first.
+        "cam_found" => Ok(json!(app.project.brd.as_ref().and_then(|d| d.path.as_deref()).and_then(crate::camjob::beside))),
+        "cam_job" => {
+            let name = app.name();
+            let brd = app.project.doc(View::Brd)?;
+            let made = crate::camjob::run(brd, Path::new(text(a, "job")), &name)?;
+            cam::zip_files(Path::new(text(a, "path")), &made.files)?;
+            Ok(json!({"count": made.files.len(), "left_out": made.left_out}))
+        }
+        "export_zip" => {
+            let brd = app.project.doc(View::Brd)?;
+            let want: Vec<&str> = a["groups"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            Ok(json!(cam::export_zip(brd, Path::new(text(a, "path")), &want)?))
+        }
         _ => Err(format!("Unknown request {cmd}")),
     }
 }

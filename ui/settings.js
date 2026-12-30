@@ -102,7 +102,7 @@ const SETTING_HTML = {
     + row('Board grid', amount('brdGrid', 'Board grid'))
     + row('Board width', amount('boardWidth', 'Board width'))
     + row('Board height', amount('boardHeight', 'Board height'))
-    + row('Track width', amount('trackWidth', 'Track width'), 'Also what routing starts with now.')
+    + row('Track width', amount('trackWidth', 'Track width'), 'Also what routing starts with. Changing the width while routing changes this.')
     + row('Via drill', amount('viaDrill', 'Via drill')),
 
   backup: () => row('Earlier copies kept', pick('backups', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => [n, n || 'None'])), 'Each save keeps the file it replaces, as name.s#1 (newest) to name.s#9, and .b# for boards.')

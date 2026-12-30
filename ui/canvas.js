@@ -3,6 +3,8 @@
 
 const LIGHT = { '#c8c8c8': '#565c66', '#3ddc97': '#0d9466', '#c8c832': '#86860c', '#eec643': '#a57d00', '#ffba08': '#b07c00' };
 const BOTTOM_SIDE = [52, 36, 34, 32, 30, 28, 26, 24, 22, 42, 40, 38];
+// How far the rest of the drawing is faded behind a highlight.
+const VEIL = 0.7;
 
 function rank(l) {
   if (BOTTOM_SIDE.includes(l)) return 1;
@@ -97,6 +99,95 @@ class Painter {
     }
     if (this.holeMesh) this.gpu?.free(this.holeMesh);
     this.holeMesh = null;
+    this.forgetLit();
+  }
+
+  forgetLit() {
+    for (const set of this.lit?.sets || []) if (set.mesh) this.gpu?.free(set.mesh);
+    if (this.lit) this.lit.sets = null;
+  }
+
+  // What to show bright while the rest of the drawing is dimmed, or null:
+  // {ids, pads: [{l, w, p}], keeps(x, y, name)}.
+  setLit(lit) {
+    this.forgetLit();
+    this.lit = lit;
+    this.stamp++;
+  }
+
+  litSets() {
+    const lit = this.lit;
+    if (lit.sets) return lit.sets;
+    const layers = new Map();
+    const add = (l, shape) => {
+      if (!layers.has(l)) layers.set(l, { l, shapes: [] });
+      layers.get(l).shapes.push(shape);
+    };
+    for (const pr of this.scene) if (lit.ids.has(pr.o) && pr.k !== 'g' && pr.k !== 'h') add(pr.l, [pr.w, pr.p, pr.k === 'p']);
+    for (const pad of lit.pads) add(pad.l, [pad.w, pad.p, true]);
+    return lit.sets = [...layers.values()].sort((a, b) => rank(a.l) - rank(b.l));
+  }
+
+  // A layer's colour, made to stand out from the dimmed drawing.
+  litColour(l) {
+    const to = this.light ? 0 : 1;
+    return `rgb(${rgbOf(this.color(l)).map(v => Math.round((v + (to - v) * 0.3) * 255)).join(',')})`;
+  }
+
+  background() {
+    return getComputedStyle(this.canvas).getPropertyValue('--canvas').trim();
+  }
+
+  paintLit(ctx, s) {
+    const [x0, y1] = this.toWorld(0, 0), [x1, y0] = this.toWorld(s.w, s.h), min = 1 / this.view.k;
+    ctx.globalAlpha = VEIL;
+    ctx.fillStyle = this.background();
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.globalAlpha = 1;
+    for (const pr of this.pours || []) if (this.lit.ids.has(pr.o) && this.visible(pr.l)) this.drawPour(ctx, s, pr);
+    for (const set of this.litSets()) {
+      if (!this.visible(set.l)) continue;
+      ctx.strokeStyle = ctx.fillStyle = this.litColour(set.l);
+      for (const [w, p, solid] of set.shapes) {
+        const path = new Path2D();
+        // A round pad is a single point with a width.
+        if (p.length === 2) {
+          path.arc(p[0], p[1], w / 2, 0, Math.PI * 2);
+          ctx.fill(path);
+          continue;
+        }
+        addPath(path, p, solid);
+        if (solid) ctx.fill(path);
+        if (!solid || w > 0) {
+          ctx.lineWidth = Math.max(w, min);
+          ctx.stroke(path);
+        }
+      }
+    }
+    ctx.fillStyle = this.background();
+    for (const h of this.holes || []) {
+      ctx.beginPath();
+      ctx.arc(h.p[0], h.p[1], h.w / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  paintLitOnChip() {
+    const gpu = this.gpu, min = 1 / this.view.k;
+    gpu.cover(rgbOf(this.background()), VEIL);
+    for (const pr of this.pours || []) {
+      if (!this.lit.ids.has(pr.o) || !this.visible(pr.l)) continue;
+      pr.mesh ||= gpu.mesh((pr.rings || []).map(ring => [0, ring, true]));
+      gpu.fill(pr.mesh, rgbOf(this.color(pr.l)), 0.42);
+    }
+    for (const set of this.litSets()) {
+      if (!this.visible(set.l)) continue;
+      set.mesh ||= gpu.mesh(set.shapes);
+      const colour = rgbOf(this.litColour(set.l));
+      gpu.fill(set.mesh, colour, 1);
+      gpu.stroke(set.mesh, colour, 1, min);
+    }
+    if (this.holeMesh) gpu.stroke(this.holeMesh, rgbOf(this.background()));
   }
 
   get onChip() {
@@ -260,7 +351,7 @@ class Painter {
       this.renderOnChip(s);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(this.gpu.canvas, 0, 0);
-      if (this.gpu.noWords) this.drawNames(ctx, s);
+      if (this.gpu.noWords) this.drawNames(ctx, s, this.lit?.keeps);
       return;
     }
     const min = 1 / this.view.k;
@@ -303,6 +394,10 @@ class Painter {
     ctx.globalAlpha = 1;
     holes();
     this.drawNames(ctx, s);
+    if (this.lit) {
+      this.paintLit(ctx, s);
+      this.drawNames(ctx, s, this.lit.keeps);
+    }
   }
 
   // The same picture as `render` paints, drawn by the graphics chip.
@@ -341,19 +436,26 @@ class Painter {
     }
     holes();
     this.namesOnChip(s);
+    if (this.lit) {
+      this.paintLitOnChip();
+      this.namesOnChip(s, this.lit.keeps);
+    }
   }
 
-  namesOnChip(s) {
+  // `only` picks which names to write.
+  namesOnChip(s, only) {
     if (!this.showNames || !this.names?.length || this.lifted?.size || this.gpu.noWords) return;
     const gpu = this.gpu, k = this.view.k * s.dpr, w = s.w * s.dpr, h = s.h * s.dpr;
     if (gpu.wordsFor !== this.names) {
-      gpu.setWords(this.names.flatMap(n => String(n[3]).split('\n')));
+      const words = this.names.flatMap(n => String(n[3]).split('\n'));
+      // A new sheet only when there is a word the one in use lacks.
+      if (!gpu.atlas || words.some(word => !gpu.atlas.places.has(word))) gpu.setWords(words);
       gpu.wordsFor = this.names;
     }
     const entries = [];
     for (const [x, y, size, text, layer, angle] of this.names) {
       const px = size * k;
-      if (px < 7 || !this.visible(layer)) continue;
+      if (px < 7 || !this.visible(layer) || (only && !only(x, y, String(text)))) continue;
       const sx = w / 2 + (x - this.view.x) * k, sy = h / 2 - (y - this.view.y) * k;
       if (sx < -100 || sy < -100 || sx > w + 100 || sy > h + 100) continue;
       const lines = String(text).split('\n'), f = Math.min(px, 28 * s.dpr);
@@ -365,7 +467,7 @@ class Painter {
   }
 
   // Pad and track names, once they are large enough to read.
-  drawNames(ctx, s) {
+  drawNames(ctx, s, only) {
     if (!this.showNames || !this.names?.length || this.lifted?.size) return;
     const k = this.view.k * s.dpr, w = s.w * s.dpr, h = s.h * s.dpr;
     ctx.save();
@@ -375,7 +477,7 @@ class Painter {
     ctx.strokeStyle = 'rgba(0,0,0,.7)';
     for (const [x, y, size, text, layer, angle] of this.names) {
       const px = size * k;
-      if (px < 7 || !this.visible(layer)) continue;
+      if (px < 7 || !this.visible(layer) || (only && !only(x, y, String(text)))) continue;
       const sx = w / 2 + (x - this.view.x) * k, sy = h / 2 - (y - this.view.y) * k;
       if (sx < -100 || sy < -100 || sx > w + 100 || sy > h + 100) continue;
       ctx.setTransform(1, 0, 0, 1, sx, sy);

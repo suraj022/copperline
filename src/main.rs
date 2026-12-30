@@ -8,6 +8,7 @@ mod blocks;
 mod board;
 mod drag;
 mod cam;
+mod camjob;
 mod check;
 mod dxf;
 mod edit;
@@ -92,6 +93,8 @@ fn pick_path(app: AppHandle, kind: String, name: String) -> Option<String> {
         "save" => d.add_filter("Schematic / board", &["sch", "brd"]).set_file_name(&name).blocking_save_file(),
         "image" => d.add_filter("PNG image", &["png"]).set_file_name(&name).blocking_save_file(),
         "folder" => d.blocking_pick_folder(),
+        "zip" => d.add_filter("Zip file", &["zip"]).set_file_name(&name).blocking_save_file(),
+        "cam" => d.add_filter("CAM job", &["cam", "CAM"]).blocking_pick_file(),
         "dxf" => d.add_filter("DXF drawing", &["dxf"]).set_file_name(&name).blocking_save_file(),
         "step" => d.add_filter("STEP 3D model", &["step", "stp"]).set_file_name(&name).blocking_save_file(),
         "stepopen" => d.add_filter("STEP 3D model", &["step", "stp", "STEP", "STP"]).blocking_pick_file(),

@@ -126,22 +126,123 @@ function paintLand(ctx, p, [x, y, hw, hh], color) {
 
 // ---------- routing ----------
 
-// Starts a route on whatever was hit, with its net class's sizes if it has them.
+// Widths and drills picked in the bar before a route was started.
+let pickedSizes = {};
+const prefName = { width: 'trackWidth', drill: 'viaDrill' };
+
+function keepForClass(classKey, sizes) {
+  const all = stored('classSizes', {});
+  keep('classSizes', { ...all, [classKey]: { ...all[classKey], ...sizes } });
+}
+
+// Starts a route on whatever was hit. Each size is what was just picked, else
+// what was last chosen for the signal's net class, else the class's own, else
+// the one for all routing.
 function startRoute(hit) {
   S.opts.layer = hit.layer;
-  const before = { width: S.opts.width, drill: S.opts.drill };
-  if (hit.width > 0) S.opts.width = hit.width;
-  if (hit.drill > 0) S.opts.drill = hit.drill;
-  S.route = { signal: hit.signal, start: hit.at, last: hit.at, layer: hit.layer, segs: [], vias: [], undo: [], before };
+  const classKey = `${S.state.name}|${hit.class}|${hit.width}|${hit.drill}`;
+  const chosen = stored('classSizes', {})[classKey] || {};
+  // Which sizes the class sets; a change to one of those is the class's own.
+  const classed = { width: hit.width > 0, drill: hit.drill > 0 };
+  for (const k of ['width', 'drill']) {
+    if (!classed[k]) { S.opts[k] = S.prefs[prefName[k]]; continue; }
+    S.opts[k] = pickedSizes[k] || chosen[k] || hit[k];
+    if (pickedSizes[k]) keepForClass(classKey, { [k]: pickedSizes[k] });
+  }
+  pickedSizes = {};
+  S.route = { signal: hit.signal, start: hit.at, last: hit.at, layer: hit.layer, segs: [], vias: [], undo: [], classed, classKey };
   message(`Routing ${hit.signal} · Enter completes · Backspace steps back · Space changes layer · Esc cancels`);
   renderOptions();
   draw();
+  findAirwire(S.route);
+}
+
+// A width or drill chosen by hand stays chosen: for the net class that had set
+// it, or otherwise for all routing from now on.
+function rememberSize(k, value) {
+  const r = S.route;
+  if (r?.classed[k]) keepForClass(r.classKey, { [k]: value });
+  else {
+    if (!r && S.tool === 'route') pickedSizes[k] = value;
+    setPrefs({ prefs: { [prefName[k]]: value } });
+  }
+  draw();
+  previewRoute();
+}
+
+// ---------- the airwire of the route ----------
+
+async function findAirwire(r) {
+  const air = await call('route_air', { signal: r.signal, start: r.start, layer: r.layer }).catch(() => null);
+  if (S.route === r && air) { r.air = { ...air, rest: {} }; draw(); }
+}
+
+const closestPair = (a, b) => {
+  let best = [Infinity];
+  for (const p of a) {
+    for (const q of b) {
+      const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      if (d < best[0]) best = [d, p, q];
+    }
+  }
+  return best;
+};
+
+// The shortest set of lines joining every group.
+function spanningLines(groups) {
+  const out = [];
+  if (groups.length < 2) return out;
+  const best = groups.map(g => closestPair(groups[0], g)), done = new Set([0]);
+  while (done.size < groups.length) {
+    let next = -1;
+    groups.forEach((g, i) => { if (!done.has(i) && (next < 0 || best[i][0] < best[next][0])) next = i; });
+    done.add(next);
+    out.push([best[next][1], best[next][2]]);
+    groups.forEach((g, i) => {
+      if (done.has(i)) return;
+      const c = closestPair(groups[next], g);
+      if (c[0] < best[i][0]) best[i] = c;
+    });
+  }
+  return out;
+}
+
+// The signal's airwires as they would be with the pointer as the route's end:
+// one from the pointer to the nearest piece not yet joined, and what would be
+// left after getting there.
+function liveAirwires(r) {
+  const { groups, from, rest } = r.air, tip = S.snap;
+  const touched = g => g.some(p => r.segs.some(([, b]) => Math.hypot(b[0] - p[0], b[1] - p[1]) < 1e-3));
+  const joined = new Set([from, ...groups.keys()].filter(i => i === from || touched(groups[i])));
+  let target = -1, nearest = null;
+  groups.forEach((g, i) => {
+    if (joined.has(i)) return;
+    const c = closestPair([tip], g);
+    if (!nearest || c[0] < nearest[0]) { nearest = c; target = i; }
+  });
+  if (target < 0) return [];
+  joined.add(target);
+  const key = [...joined].sort((a, b) => a - b).join();
+  rest[key] ||= spanningLines([[...joined].flatMap(i => groups[i]), ...groups.filter((g, i) => !joined.has(i))]);
+  return [[tip, nearest[2]], ...rest[key]];
+}
+
+// Drawn over the picture, which leaves the airwires out while a route is laid.
+function paintAirwires(ctx, p) {
+  const r = S.route;
+  if (!p.visible(19)) return;
+  if (r.air.scene !== p.scene) {
+    const own = new Set(r.air.airwires);
+    r.air.scene = p.scene;
+    r.air.others = p.scene.filter(pr => pr.l === 19 && !own.has(pr.o));
+  }
+  p.drawPrims(ctx, r.air.others);
+  p.drawPrims(ctx, liveAirwires(r).map(([a, b]) => ({ k: 'l', l: 19, w: 0, p: [a[0], a[1], b[0], b[1]] })));
 }
 
 function endRoute() {
   const r = S.route;
   S.route = null;
-  if (r) Object.assign(S.opts, r.before);
   renderOptions();
   return r;
 }
@@ -189,13 +290,21 @@ async function routeTo(point) {
 
 function routeBack() {
   const r = S.route;
+  // A layer change still waiting for its via is the first thing to take back.
+  if (r.pending) {
+    r.pending = null;
+    S.opts.layer = r.layer;
+    renderOptions();
+    draw();
+    return previewRoute();
+  }
   const step = r.undo.pop();
   if (!step) { endRoute(); message(''); return draw(); }
   r.segs.length = step.segs;
   r.vias.length = step.vias;
   r.last = step.last;
   r.layer = S.opts.layer = step.layer;
-  r.path = r.via = null;
+  r.path = null;
   renderOptions();
   draw();
   previewRoute();
@@ -212,41 +321,78 @@ async function finishRoute() {
 // Enter: run on to the other end of the airwire.
 async function completeRoute() {
   const r = S.route;
+  // A via still waiting goes where the pointer is, and the route runs on from it.
+  if (r.pending) await placeVia(S.snap.slice());
+  if (S.route !== r || r.pending) return;
   const to = await call('route_target', { signal: r.signal, start: r.start, last: r.last });
   if (S.route !== r) return;
   if (!to) return finishRoute();
   const hit = await call('signal_at', { x: to[0], y: to[1], tol: 0.01, layer: r.layer });
-  if (hit && hit.layer !== r.layer) return toast('The other end is on the other side: press Space to add a via first.', true);
+  if (hit && hit.layer !== r.layer) return toast('The other end is on the other side: press Space, then click where the via should go.', true);
   if (await routeTo(to)) await finishRoute();
   else draw();
 }
 
-// Space: on to the next copper layer of the board, round to the first. While
-// routing, a via goes in where the pointer is; pressing again before clicking
-// only changes which layer it leads to.
-let switching = false;
-async function switchLayer() {
-  if (switching) return;
-  switching = true;
+// Whether the end of the route already reaches a layer: through a via just
+// placed there, or a pad or via of the signal that is on it.
+function endReaches(r, layer) {
+  const here = p => Math.hypot(p[0] - r.last[0], p[1] - r.last[1]) < 1e-3;
+  // Trace ends have no size: only a pad or via joins one layer to another.
+  return r.vias.some(here) || S.lands.some(l => l[2] > 0 && l[5] === r.signal && here(l) && l[4] & (1 << (layer - 1)));
+}
+
+const layerName = n => (n === 1 ? 'Top' : n === 16 ? 'Bottom' : `Inner ${n}`);
+
+// Space: on to the next copper layer of the board, round to the first (or `to`,
+// picked from the list). While routing, a via appears under the pointer and
+// follows it until a click places it. Pressing again only changes which layer
+// it leads to.
+async function switchLayer(to) {
   const layers = S.copper;
-  const next = layers[(layers.indexOf(S.opts.layer) + 1) % layers.length];
+  const next = to || layers[(layers.indexOf(S.opts.layer) + 1) % layers.length];
   const r = S.route;
-  if (r && r.via && r.via.segs === r.segs.length) {
-    // Back on the layer it came from, the via has nothing to do.
-    if (next === r.via.from) { r.vias.pop(); r.via = null; }
-    r.layer = next;
-    r.path = null;
-  } else if (r) {
-    if (!await routeTo(S.snap)) { switching = false; return; }
-    r.vias.push(r.last);
-    r.via = { from: r.layer, segs: r.segs.length };
-    r.layer = next;
+  if (r) {
+    // The pointer is still where the route ends, on something that is on both layers: no via is needed.
+    const unmoved = Math.hypot(S.snap[0] - r.last[0], S.snap[1] - r.last[1]) < 1e-3;
+    if (next === r.layer) r.pending = null;
+    else if (!r.pending && unmoved && endReaches(r, next)) {
+      r.layer = next;
+      r.path = null;
+    } else r.pending = { to: next };
+    message(r.pending ? `Click to place the via to ${layerName(next)} · Space picks another layer` : `Routing ${r.signal} on ${layerName(next)}`);
   }
   S.opts.layer = next;
   // Copper on a hidden layer could not be seen being laid.
   if (!painter.visible(next)) await act('layer', { n: next, visible: true });
-  switching = false;
   renderOptions();
+  draw();
+  previewRoute();
+}
+
+// The points the route can connect to: the pads, vias and trace ends of the
+// pieces of its signal that it has not started from.
+const connectPoints = r => (r.air ? r.air.groups.filter((_, i) => i !== r.air.from).flat() : []);
+
+// A via being carried is drawn to a connect point from further off than the
+// pointer otherwise takes hold of a pad, as something to snap to.
+function connectNear(r, at) {
+  const [d, , p] = closestPair([at], connectPoints(r));
+  if (!(d <= tolerance() * 3)) return null;
+  return S.lands.find(l => l[2] > 0 && Math.hypot(l[0] - p[0], l[1] - p[1]) < 1e-3) || [p[0], p[1], 0, 0];
+}
+
+// Lays the route on to `point`, puts the via there and carries on from it on
+// the new layer. On a connect point the route is finished there; a pad or via
+// that already reaches both layers needs no new via.
+async function placeVia(point) {
+  const r = S.route, to = r.pending.to, from = r.layer;
+  if (!await routeTo(point) || S.route !== r || !r.pending) return;
+  const arrived = connectPoints(r).some(p => Math.hypot(p[0] - r.last[0], p[1] - r.last[1]) < 1e-3);
+  if (!(endReaches(r, from) && endReaches(r, to))) r.vias.push(r.last);
+  r.layer = to;
+  r.pending = null;
+  if (arrived) return finishRoute();
+  message(`Routing ${r.signal} · Enter completes · Backspace steps back · Space changes layer · Esc cancels`);
   draw();
   previewRoute();
 }
@@ -257,6 +403,32 @@ function paintVia(ctx, p, [x, y], size) {
   ctx.beginPath(); ctx.arc(x, y, size / 2, 0, 7); ctx.fill();
   ctx.fillStyle = getComputedStyle($('#canvas')).getPropertyValue('--canvas');
   ctx.beginPath(); ctx.arc(x, y, S.opts.drill / 2, 0, 7); ctx.fill();
+}
+
+// The via still to be placed: under the pointer, ringed in the colour of the
+// layer it leads to and saying which that is.
+function paintPendingVia(ctx, p, r) {
+  const px = 1 / p.view.k, tip = r.path ? r.path.pts[r.path.pts.length - 1] : S.snap;
+  const size = Math.max(r.path?.via || r.viaSize || S.opts.drill * 2, 8 * px);
+  paintVia(ctx, p, tip, size);
+  ctx.strokeStyle = p.color(r.pending.to);
+  ctx.lineWidth = 3 * px;
+  ctx.beginPath();
+  ctx.arc(tip[0], tip[1], size / 2 + 2.5 * px, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.save();
+  // Lettering is set in screen pixels, the right way up.
+  ctx.translate(tip[0] + size / 2 + 8 * px, tip[1] + size / 2 + 8 * px);
+  ctx.scale(px, -px);
+  ctx.font = '600 13px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const text = `Via to ${layerName(r.pending.to)}`, width = ctx.measureText(text).width;
+  ctx.fillStyle = 'rgba(0,0,0,.75)';
+  ctx.fillRect(-6, -11, width + 12, 22);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
 }
 
 function paintRoute(ctx, p) {
@@ -273,4 +445,5 @@ function paintRoute(ctx, p) {
   if (r.path) line(r.path.pts, r.path.clear ? p.color(r.layer) : '#ff3b30');
   ctx.globalAlpha = 1;
   for (const v of r.vias) paintVia(ctx, p, v, r.viaSize);
+  if (r.pending) paintPendingVia(ctx, p, r);
 }

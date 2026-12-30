@@ -105,15 +105,26 @@ function v3Free(mesh) {
 
 async function openView3d() {
   if (!S.state.brd) { toast('There is no board to show yet.', true); return; }
+  cancel();
+  closePreview();
+  const panel = $('#view3d');
+  if (panel.classList.contains('hidden')) {
+    panel.classList.remove('hidden');
+    // Nothing of an earlier board is left on show while this one is made.
+    $('#v3bar').innerHTML = '<span class="spacer"></span><button class="btn primary" data-v3="close">Back to the board</button>';
+    for (const c of [$('#v3canvas'), $('#v3labels')]) c.width = c.width;
+  }
+  if (!v3Graphics()) { closeView3d(); toast('This computer’s graphics cannot draw the 3D view.', true); return; }
+  v3Progress('Drawing the board…');
+  // Let the window show that before the work starts.
+  await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
   let flat, solid;
   try {
     flat = await call('board_preview');
     solid = await call('board_3d');
-  } catch (e) { toast(String(e), true); return; }
-  cancel();
-  closePreview();
-  $('#view3d').classList.remove('hidden');
-  if (!v3Graphics()) { closeView3d(); toast('This computer’s graphics cannot draw the 3D view.', true); return; }
+  } catch (e) { closeView3d(); toast(String(e), true); return; }
+  // Closed again while it was being made.
+  if (panel.classList.contains('hidden')) return;
   V3.data = flat;
   V3.model = solid;
   V3.picked = null;
@@ -143,6 +154,31 @@ function closeView3d() {
   $('#v3edit').classList.add('hidden');
   v3Discard();
   V3.data = V3.model = null;
+  v3Progress();
+}
+
+// What the 3D window is busy with, in words and, when known, how far along.
+function v3Progress(text, share) {
+  const box = $('#v3load');
+  box.classList.toggle('hidden', !text);
+  if (!text) return;
+  box.querySelector('.dltext').textContent = text;
+  const bar = box.querySelector('.dlbar');
+  bar.classList.toggle('unknown', share === undefined);
+  bar.firstElementChild.style.width = share === undefined ? '' : `${Math.round(share * 100)}%`;
+}
+
+// How far the part models have got. They are all files kept on this computer.
+function v3Reading() {
+  if (!V3.data || !V3.scene) return;
+  if (!V3.reading.size) return v3Progress();
+  const { total, done } = V3.batch;
+  // The reader takes them in the order they were asked for.
+  const key = V3.reading.values().next().value;
+  const names = V3.scene.models.filter(m => m.key === key).map(m => m.name);
+  const now = names.length ? ` · now ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}` : '';
+  // The first one takes longest, so the bar slides until there is a count to show.
+  v3Progress(`Loading part models saved on this computer: ${done} of ${total}${now}`, done ? done / total : undefined);
 }
 
 function v3DiscardParts() {
@@ -316,7 +352,7 @@ function v3Boxes() {
 // Reads the models not yet turned into triangles, one at a time.
 async function v3ReadModels() {
   const wanted = [...new Set(V3.scene.models.map(m => m.key))].filter(k => !V3.meshes.has(k) && !V3.reading.has(k) && !V3.failed.has(k));
-  if (!wanted.length) return;
+  if (!wanted.length) return v3Reading();
   if (!V3.worker) {
     V3.worker = new Worker('mesh-worker.js');
     V3.worker.onmessage = ({ data }) => v3Arrived(data);
@@ -325,11 +361,13 @@ async function v3ReadModels() {
       V3.reading.clear();
       V3.worker = null;
       toast(`The 3D model reader did not start: ${e.message}`, true);
-      if (V3.data) { v3Controls(); v3Paint(); }
+      if (V3.data) { v3Controls(); v3Paint(); v3Reading(); }
     };
   }
+  V3.batch = V3.reading.size ? { total: V3.batch.total + wanted.length, done: V3.batch.done } : { total: wanted.length, done: 0 };
   wanted.forEach(k => V3.reading.add(k));
   v3Controls();
+  v3Reading();
   for (const key of wanted) {
     try { V3.worker.postMessage({ key, text: await call('model_step', { key }) }); }
     catch (e) { v3Arrived({ key, error: String(e) }); }
@@ -337,7 +375,7 @@ async function v3ReadModels() {
 }
 
 function v3Arrived(data) {
-  V3.reading.delete(data.key);
+  if (V3.reading.delete(data.key)) V3.batch.done++;
   if (data.error) V3.failed.add(data.key);
   else {
     const mesh = v3Upload(data.positions, data.normals, data.colours);
@@ -348,6 +386,7 @@ function v3Arrived(data) {
   if (!V3.data) return;
   v3Controls();
   v3Moved();
+  v3Reading();
 }
 
 // Where a point of the board lands on the screen, and which way the eye looks.

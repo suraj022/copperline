@@ -1,6 +1,6 @@
 [package]
 name = "copperline"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Schematic and circuit board design, no sign-in"
 

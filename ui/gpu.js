@@ -324,31 +324,70 @@ class Graphics {
       ctx.strokeText(word, left + width / 2, top + height / 2);
       ctx.fillText(word, left + width / 2, top + height / 2);
     }
-    if (this.atlas) gl.deleteTexture(this.atlas.texture);
-    const texture = gl.createTexture();
+    // Every size of the sheet is made here and given its room up front. A chip
+    // that made the small ones itself could leave the sheet unfinished, and an
+    // unfinished sheet reads as solid black.
+    const old = this.atlas, texture = gl.createTexture();
+    const levels = Math.floor(Math.log2(Math.max(sheet.width, sheet.height))) + 1;
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    const pixels = new Uint8Array(ctx.getImageData(0, 0, sheet.width, sheet.height).data.buffer);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sheet.width, sheet.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA8, sheet.width, sheet.height);
+    let from = sheet;
+    for (let level = 0; level < levels; level++) {
+      const w = Math.max(1, sheet.width >> level), h = Math.max(1, sheet.height >> level);
+      let small = from, into = ctx;
+      if (level) {
+        small = document.createElement('canvas');
+        small.width = w;
+        small.height = h;
+        into = small.getContext('2d', { willReadFrequently: true });
+        into.drawImage(from, 0, 0, w, h);
+        from = small;
+      }
+      const pixels = new Uint8Array(into.getImageData(0, 0, w, h).data.buffer);
+      gl.texSubImage2D(gl.TEXTURE_2D, level, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.atlas = { texture, places, size: [sheet.width, sheet.height] };
-    if (!this.clearCorner(texture)) this.noWords = true;
+    // The old sheet goes only now, so that the new one cannot be given its number.
+    if (old) gl.deleteTexture(old.texture);
+    const first = places.keys().next().value;
+    if (first !== undefined && !this.wordsLook(first)) this.noWords = true;
   }
 
-  // Whether the blank corner of a sheet of words reads back as blank. Where it
-  // does not, the names are written with the ordinary canvas instead.
-  clearCorner(texture) {
-    const gl = this.gl, frame = gl.createFramebuffer(), pixel = new Uint8Array(4);
+  // Draws one word out of sight, the way the names are drawn, and looks at what
+  // came out: some of it inked, its corners clear. Where that fails, the names
+  // are written with the ordinary canvas instead.
+  wordsLook(word) {
+    const gl = this.gl, wide = 32, high = 16, view = this.view;
+    const frame = gl.createFramebuffer(), target = gl.createRenderbuffer(), pixels = new Uint8Array(wide * high * 4);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, target);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, wide, high);
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-    const whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    if (whole) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, target);
+    this.view = { scale: [1, 1], offset: [0, 0], viewport: [wide, high] };
+    gl.viewport(0, 0, wide, high);
+    gl.disable(gl.STENCIL_TEST);
+    gl.disable(gl.BLEND);
+    gl.colorMask(true, true, true, true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const [, , width, height] = this.atlas.places.get(word);
+    // As large as fills the small picture.
+    this.words([[wide / 2, high / 2, WORD * Math.min(wide / width, high / height), word, 0, 0]]);
+    gl.readPixels(0, 0, wide, high, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(frame);
-    return whole && pixel[3] === 0;
+    gl.deleteRenderbuffer(target);
+    this.view = view;
+    if (view) gl.viewport(0, 0, ...view.viewport);
+    gl.enable(gl.STENCIL_TEST);
+    gl.enable(gl.BLEND);
+    let inked = 0, clear = 0;
+    for (let i = 3; i < pixels.length; i += 4) pixels[i] ? inked++ : clear++;
+    return inked > 0 && clear > 0;
   }
 
   // Each entry is [x, y, size, word, drop, angle], in pixels and radians.

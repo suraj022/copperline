@@ -14,6 +14,8 @@ use crate::xml::Node;
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
 use i_overlay::float::single::SingleFloatOverlay;
+use i_overlay::mesh::float::outline::offset::OutlineOffset;
+use i_overlay::mesh::float::style::{LineJoin, OutlineStyle};
 use std::collections::HashMap;
 
 /// A closed ring of points.
@@ -448,9 +450,30 @@ fn make(brd: &Node, rules: &Rules, copper: &[Copper], obstacles: &Obstacles, bet
         let arms: Vec<Contour> = apply(arms, &clip, OverlayRule::Difference).into_iter().flatten().collect();
         apply(subject, &arms, OverlayRule::Union)
     };
+    // Hatching is all lines of the polygon's own width already.
+    let shapes = if poly.s("pour") == "hatch" { shapes } else { no_slivers(shapes, width) };
     pour.pieces = pieces_of(shapes);
     pour.empty = pour.pieces.is_empty();
     pour
+}
+
+/// Takes out what is narrower than `width`, as the original's pour does: it is
+/// drawn with lines that wide, so copper only reaches where such a line fits.
+fn no_slivers(shapes: Vec<Vec<Contour>>, width: f64) -> Vec<Vec<Contour>> {
+    // A hair under half the width, so that spokes exactly that wide stay.
+    let half = width / 2.0 - 0.003;
+    if half <= 0.0 || shapes.is_empty() {
+        return shapes;
+    }
+    let round = |by: f64| OutlineStyle::new(by).line_join(LineJoin::Round(std::f64::consts::PI / 8.0));
+    // Shrink by half the width, grow back, and stay within what was there.
+    let core = shapes.outline(&round(-half));
+    if core.is_empty() {
+        return core;
+    }
+    let grown = core.outline(&round(half));
+    let flat = |s: &[Vec<Contour>]| s.iter().flatten().cloned().collect::<Vec<Contour>>();
+    apply(flat(&grown), &flat(&shapes), OverlayRule::Intersect)
 }
 
 /// The square openings of a hatched pour: lines `width` wide, `spacing` apart.
@@ -589,4 +612,31 @@ pub fn shown(brd: &Node, filled: &mut HashMap<u64, Filled>) -> Vec<Pour> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod sliver_tests {
+    use super::*;
+
+    #[test]
+    fn narrow_necks_go_and_the_rest_stays() {
+        let area = |s: &[Vec<Contour>]| {
+            s.iter().flatten().map(|c| signed_area(&c.iter().map(|p| (p[0], p[1])).collect::<Vec<_>>())).sum::<f64>()
+        };
+        let square = |x: f64, y: f64, w: f64, h: f64| vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        // Two blocks joined by a neck thinner than the line: they part.
+        let joined = apply(vec![square(0.0, 0.0, 3.0, 3.0), square(3.0, 1.4, 1.0, 0.2), square(4.0, 0.0, 3.0, 3.0)], &[], OverlayRule::Subject);
+        assert_eq!(joined.len(), 1);
+        let parted = no_slivers(joined, 0.4);
+        assert_eq!(parted.len(), 2);
+        assert!((area(&parted) - 18.0).abs() < 0.2, "{}", area(&parted));
+        // A frame 1 mm wide round a hole is left as it was, corners rounded.
+        let frame = apply(vec![square(0.0, 0.0, 10.0, 10.0)], &[square(1.0, 1.0, 8.0, 8.0)], OverlayRule::Difference);
+        let kept = no_slivers(frame.clone(), 0.4);
+        assert_eq!((kept.len(), kept[0].len()), (1, 2));
+        assert!((area(&kept) - area(&frame)).abs() < 0.1, "{} {}", area(&kept), area(&frame));
+        // A spoke exactly as wide as the line stays.
+        let spoke = apply(vec![square(0.0, 0.0, 3.0, 3.0), square(3.0, 1.3, 1.0, 0.4), square(4.0, 0.0, 3.0, 3.0)], &[], OverlayRule::Subject);
+        assert_eq!(no_slivers(spoke, 0.4).len(), 1);
+    }
 }

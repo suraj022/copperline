@@ -759,6 +759,104 @@
       "value": 10.16,
       "unit": "mm",
       "estimated": true
+    },
+    {
+      "name": "SMD corner share on a new board",
+      "group": "SMD pad corners",
+      "value": 0,
+      "unit": "share",
+      "source": "boards saved by the original"
+    },
+    {
+      "name": "SMD corner share, largest (fully round ends)",
+      "group": "SMD pad corners",
+      "value": 1,
+      "unit": "share",
+      "source": "original program's design rules reader (names srRoundness, srMinRoundness, srMaxRoundness); boards it saved hold 0, 0.1 and 1, so a share from 0 to 1"
+    },
+    {
+      "name": "SMD corner slider step",
+      "group": "SMD pad corners",
+      "value": 5,
+      "unit": "%",
+      "estimated": true
+    },
+    {
+      "name": "SMD largest radius written with a slider setting (large enough not to limit)",
+      "group": "SMD pad corners",
+      "value": 1000,
+      "unit": "mil",
+      "estimated": true
+    },
+    {
+      "name": "Gap between letters",
+      "group": "Lettering",
+      "value": 0.2222,
+      "unit": "of the text height",
+      "source": "measured on a factory file the original made for a sample board"
+    },
+    {
+      "name": "Width of a space",
+      "group": "Lettering",
+      "value": 0.6,
+      "unit": "of the text height",
+      "source": "measured on a factory file the original made for a sample board"
+    },
+    {
+      "name": "Width of most lowercase letters",
+      "group": "Lettering",
+      "value": 0.4444,
+      "unit": "of the text height",
+      "source": "measured on a factory file the original made for a sample board"
+    },
+    {
+      "name": "Width of most capitals and digits",
+      "group": "Lettering",
+      "value": 0.5556,
+      "unit": "of the text height",
+      "source": "measured on a factory file the original made for a sample board"
+    },
+    {
+      "name": "Width of W",
+      "group": "Lettering",
+      "value": 0.7778,
+      "unit": "of the text height",
+      "source": "measured on a factory file the original made for a sample board"
+    },
+    {
+      "name": "Ink height including the pen",
+      "group": "Lettering",
+      "value": 1,
+      "unit": "of the text height",
+      "source": "measured on a factory file the original made for a sample board"
+    },
+    {
+      "name": "Narrowest copper kept in a solid area",
+      "group": "Copper areas",
+      "value": 1,
+      "unit": "x the area's line width",
+      "source": "compared with factory copper files the original made"
+    },
+    {
+      "name": "Largest pointer reach used to snap a dragged run into line",
+      "group": "Dragging traces",
+      "value": 0.5,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "Reach of a carried via to a connect point",
+      "group": "Routing",
+      "value": 3,
+      "unit": "x the click reach",
+      "estimated": true
+    },
+    {
+      "name": "How far the rest is faded behind a highlight",
+      "group": "Highlight",
+      "value": 0.7,
+      "unit": "share",
+      "estimated": true
     }
   ]
 }

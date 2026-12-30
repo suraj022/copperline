@@ -553,9 +553,11 @@ pub fn miter(p: &mut Project, view: View, sheet: usize, at: Pt, size: f64, round
 /// Lines objects up by their reference points.
 pub fn align(p: &mut Project, view: View, sheet: usize, ids: &[u64], how: &str) -> Result<(), String> {
     let body = if view == View::Lib { crate::libedit::canvas(p)?.clone() } else { p.doc(view)?.body().clone() };
+    let owned = |id: u64| body.parent_of(id).is_some_and(|p| ids.contains(&p.id));
     let mut at: Vec<(u64, Pt)> = ids
         .iter()
         .filter_map(|id| body.find(*id))
+        .filter(|n| !(n.tag == "attribute" && owned(n.id)))
         .filter_map(|n| {
             if n.get("x").is_some() {
                 Some((n.id, (n.f("x"), n.f("y"))))
@@ -808,6 +810,45 @@ pub fn set_rules(p: &mut Project, values: &[(String, String)]) -> Result<(), Str
                 None => rules.children.push(Node::new("param").with("name", k).with("value", v.trim())),
             }
         }
+        Ok(())
+    })
+}
+
+/// The roundness given to every SMD pad, and whether it is in force.
+pub fn corners(brd: &Node) -> Value {
+    let rules = crate::model::Rules::of(Some(brd));
+    let share = rules.num("srRoundness").clamp(0.0, 1.0);
+    json!({"percent": (share * 100.0).round(), "exact": rules.text("srExactRoundness") == "yes"})
+}
+
+/// Writes the rule into a board. With no percentage, pads go back to the
+/// corners their parts drew.
+pub fn put_corners(brd: &mut Node, percent: Option<f64>) {
+    let share = percent.unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
+    // The limits are written so that the original, which does not know the
+    // "exact" line, rounds by the same share.
+    let largest = if share > 0.0 { "1000mil" } else { "0mil" };
+    let values = [
+        ("srRoundness", share.to_string()),
+        ("srMinRoundness", "0mil".to_string()),
+        ("srMaxRoundness", largest.to_string()),
+        ("srExactRoundness", if percent.is_some() { "yes" } else { "no" }.to_string()),
+    ];
+    let rules = brd.ensure("designrules");
+    if rules.get("name").is_none() {
+        rules.set("name", "default");
+    }
+    for (k, v) in values {
+        match rules.children.iter_mut().find(|c| c.tag == "param" && c.s("name") == k) {
+            Some(c) => c.set("value", &v),
+            None => rules.children.push(Node::new("param").with("name", k).with("value", &v)),
+        }
+    }
+}
+
+pub fn set_corners(p: &mut Project, percent: Option<f64>) -> Result<(), String> {
+    p.change(|p| {
+        put_corners(p.doc_mut(View::Brd)?.body_mut(), percent);
         Ok(())
     })
 }

@@ -64,6 +64,51 @@ fn part(a: &mut App, deviceset: &str, device: &str, x: f64, y: f64) -> u64 {
 }
 
 #[test]
+fn smd_corners_follow_the_slider_and_can_be_undone() {
+    let mut a = app("corners");
+    a.call("new", &Value::Null).unwrap();
+    part(&mut a, "R", "-0805", 0.0, 0.0);
+    let smd = |a: &App| {
+        let b = a.project.brd.as_ref().unwrap().body();
+        board::copper(b, &Rules::of(Some(b))).into_iter().find(|c| c.kind == board::Kind::Smd).unwrap().shape
+    };
+    assert_eq!(smd(&a).r, 0.0);
+    let widest = smd(&a).bbox();
+
+    // Looking at a value changes nothing that is saved or undone.
+    let (steps, before) = (a.project.undo.len(), a.call("scene", &json!({"view": "brd"})).unwrap());
+    let seen = a.call("scene", &json!({"view": "brd", "corners": 100})).unwrap();
+    assert_ne!(seen["prims"], before["prims"]);
+    assert_eq!(a.project.undo.len(), steps);
+    assert_eq!(smd(&a).r, 0.0);
+
+    // Fully round ends: the radius is half the shorter side, the size is kept.
+    a.call("set_pad_corners", &json!({"view": "brd", "percent": 100})).unwrap();
+    let shorter = (widest.2 - widest.0).min(widest.3 - widest.1);
+    assert!((smd(&a).r - shorter / 2.0).abs() < 1e-9);
+    assert!((smd(&a).bbox().0 - widest.0).abs() < 1e-9);
+    assert_eq!(a.call("pad_corners", &json!({"view": "brd"})).unwrap(), json!({"percent": 100.0, "exact": true}));
+
+    // The slider also wins over a pad its part drew round; letting go of it does not.
+    let mut own = crate::xml::Node::new("smd").withf("dx", 2.0).withf("dy", 1.0).with("roundness", "80");
+    let rules = |a: &App| Rules::of(Some(a.project.brd.as_ref().unwrap().body()));
+    a.call("set_pad_corners", &json!({"view": "brd", "percent": 20})).unwrap();
+    assert_eq!(rules(&a).smd_roundness(&own), 0.2);
+    a.call("set_pad_corners", &json!({"view": "brd", "percent": null})).unwrap();
+    assert_eq!(rules(&a).smd_roundness(&own), 0.8);
+    own.set("roundness", "0");
+    assert_eq!(rules(&a).smd_roundness(&own), 0.0);
+    assert_eq!(smd(&a).r, 0.0);
+
+    // A rule written by the original: a share, kept within its radius limits.
+    a.call("set_rules", &json!({"view": "brd", "values": {"srRoundness": "1", "srMinRoundness": "0.1mm", "srMaxRoundness": "0.1mm"}})).unwrap();
+    assert!((rules(&a).smd_roundness(&own) - 0.2).abs() < 1e-9);
+
+    a.call("undo", &json!({"view": "brd"})).unwrap();
+    assert_eq!(rules(&a).smd_roundness(&own), 0.0);
+}
+
+#[test]
 fn design_from_nothing_to_factory_files() {
     let mut a = app("flow");
     a.call("new", &Value::Null).unwrap();
@@ -667,6 +712,20 @@ fn routing_tidying_areas_hidden_vias_and_dxf() {
     let out = temp("board-tools-out");
     let made = a.call("export_some", &json!({"folder": out.to_str().unwrap(), "groups": ["drill"]})).unwrap();
     assert_eq!(made.as_array().unwrap().len(), 2);
+
+    // The zip holds Gerber and drill files at its top level, as the folder has them.
+    let zipped = out.join("gerber.zip");
+    let count = a.call("export_zip", &json!({"path": zipped.to_str().unwrap(), "groups": ["copper", "drill", "assembly"]})).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&zipped).unwrap()).unwrap();
+    assert_eq!(count.as_u64().unwrap() as usize, zip.len());
+    let inside: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    for name in ["copper_top.gbr", "copper_bottom.gbr", "drill_1_16.xln", "Assembly/bill_of_materials.csv"] {
+        assert!(inside.iter().any(|n| n == name), "{name} missing from {inside:?}");
+    }
+    assert!(!inside.iter().any(|n| n.starts_with("profile")), "{inside:?}");
+    let drills = std::io::read_to_string(zip.by_name("drill_1_16.xln").unwrap()).unwrap();
+    let plain = made.as_array().unwrap().iter().filter_map(|p| p.as_str()).find(|p| p.ends_with("drill_1_16.xln")).unwrap();
+    assert_eq!(drills, std::fs::read_to_string(plain).unwrap());
 
     // The outline survives a trip through DXF.
     let file = out.join("o.dxf");
@@ -1323,6 +1382,39 @@ fn dragged_traces_keep_their_angles() {
 }
 
 #[test]
+fn lines_brought_into_line_become_one() {
+    let route = |a: &mut crate::app::App, pts: &[(f64, f64)]| {
+        let segs: Vec<Value> = pts.windows(2).map(|s| json!([[s[0].0, s[0].1], [s[1].0, s[1].1], 1])).collect();
+        a.call("route", &json!({"view": "brd", "signal": "GND", "segs": segs, "vias": [], "width": 0.3, "drill": 0.3})).unwrap();
+    };
+    let one_straight = |a: &mut crate::app::App| {
+        let t = traces(a);
+        assert_eq!(t.len(), 1, "{t:?}");
+        let mut x = [t[0].1, t[0].2];
+        x.sort_by(|p, q| p.0.total_cmp(&q.0));
+        assert_eq!(x, [(19.05, 20.0), (39.05, 20.0)]);
+        sound(a);
+    };
+    // A step pushed nearly back flat against the runs on both sides of it.
+    let mut a = two_pads("merge-step");
+    route(&mut a, &[(19.05, 20.0), (22.05, 20.0), (24.05, 22.0), (34.05, 22.0), (36.05, 20.0), (39.05, 20.0)]);
+    let step = traces(&a).into_iter().find(|t| t.1 .1 == 22.0 && t.2 .1 == 22.0).unwrap().0;
+    drag(&mut a, step, (29.0, 22.0), (29.0, 20.2));
+    one_straight(&mut a);
+    // The same with nothing but the pads to line up with.
+    let mut b = two_pads("merge-pads");
+    route(&mut b, &[(19.05, 20.0), (22.05, 23.0), (36.05, 23.0), (39.05, 20.0)]);
+    let run = traces(&b).into_iter().find(|t| t.1 .1 == 23.0 && t.2 .1 == 23.0).unwrap().0;
+    drag(&mut b, run, (29.0, 23.0), (29.0, 20.25));
+    one_straight(&mut b);
+    // A trace laid in two goes ends up as one piece.
+    let mut c = two_pads("merge-ends");
+    route(&mut c, &[(19.05, 20.0), (29.0, 20.0)]);
+    route(&mut c, &[(29.0, 20.0), (39.05, 20.0)]);
+    one_straight(&mut c);
+}
+
+#[test]
 fn polygon_sides_and_corners_can_be_changed() {
     let mut a = two_pads("corners");
     let id = a.call("place", &json!({"view": "brd", "what": "polygon", "pts": [[10, 10], [50, 10], [50, 30], [10, 30]], "layer": 1, "text": "GND", "width": 0.3})).unwrap().as_u64().unwrap();
@@ -1595,4 +1687,48 @@ fn board_edits_and_package_changes_keep_the_two_together() {
     assert_eq!(e.s("package"), "AXIAL-10");
     assert_eq!((e.f("x"), e.f("y")), (12.7, 7.62));
     assert_eq!(fb_list(&mut a), Vec::<Value>::new());
+}
+
+#[test]
+fn lettering_chosen_with_its_part_moves_once() {
+    let mut a = app("lettering");
+    a.call("new", &Value::Null).unwrap();
+    let r = part(&mut a, "R", "-0805", 0.0, 0.0);
+    a.call("smash", &json!({"view": "sch", "ids": [r]})).unwrap();
+    let element = a.project.brd.as_ref().unwrap().body().list("elements")[0].id;
+    a.call("smash", &json!({"view": "brd", "ids": [element]})).unwrap();
+
+    for view in ["sch", "brd"] {
+        // The part and its lettering, as a box drawn round them picks up.
+        let places = |a: &App| -> Vec<(u64, f64, f64)> {
+            let body = if view == "sch" { a.project.sch.as_ref().unwrap().body() } else { a.project.brd.as_ref().unwrap().body() };
+            let part = if view == "sch" { &body.list("sheets")[0].list("instances")[0] } else { &body.list("elements")[0] };
+            std::iter::once(part).chain(&part.children).map(|n| (n.id, n.f("x"), n.f("y"))).collect()
+        };
+        let before = places(&a);
+        assert!(before.len() > 1, "{view}: the lettering came loose");
+        let ids: Vec<u64> = before.iter().map(|p| p.0).collect();
+        a.call("move", &json!({"view": view, "ids": ids, "dx": 2.54, "dy": 5.08})).unwrap();
+        for (was, is) in before.iter().zip(places(&a)) {
+            assert!((is.1 - was.1 - 2.54).abs() < 1e-6 && (is.2 - was.2 - 5.08).abs() < 1e-6, "{view}: {was:?} {is:?}");
+        }
+        // Dragging the group goes the same way.
+        let before = places(&a);
+        a.call("drag", &json!({"view": view, "ids": ids, "at": [0.0, 0.0], "from": [0.0, 0.0], "to": [2.54, 0.0], "tol": 0.3, "mode": "keep"})).unwrap();
+        for (was, is) in before.iter().zip(places(&a)) {
+            assert!((is.1 - was.1 - 2.54).abs() < 1e-6 && (is.2 - was.2).abs() < 1e-6, "{view}: {was:?} {is:?}");
+        }
+        // Turned together, the lettering keeps its distance from its part.
+        let apart = |p: &[(u64, f64, f64)]| p.iter().map(|q| (q.1 - p[0].1).hypot(q.2 - p[0].2)).collect::<Vec<_>>();
+        let before = apart(&places(&a));
+        a.call("rotate", &json!({"view": view, "ids": ids})).unwrap();
+        for (was, is) in before.iter().zip(apart(&places(&a))) {
+            assert!((was - is).abs() < 1e-6, "{view}: {was} {is}");
+        }
+        if view == "sch" {
+            // A copy leaves the original with no extra lettering.
+            a.call("duplicate", &json!({"view": view, "ids": ids, "dx": 20.32, "dy": 0.0})).unwrap();
+            assert_eq!(places(&a).len(), before.len());
+        }
+    }
 }

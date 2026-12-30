@@ -30,6 +30,7 @@ const ICONS = {
   view3d: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
   preview: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="7.5" cy="9.5" r="1.3"/><circle cx="16.5" cy="14.5" r="1.3"/><path d="M9 9.5h3l3 5"/>',
   rats: '<circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><circle cx="12" cy="5" r="2.5"/><path d="M6.5 15.5l4-8M13.5 7.5l4 8M8.5 18h7" stroke-dasharray="2 2.2"/>',
+  airwires: '<circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7 17L17 7" stroke-dasharray="3 3"/>',
   polygon: '<path d="M12 3l8 6-3 11H7L4 9z"/>',
   hole: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
   outline: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
@@ -116,7 +117,7 @@ const HINTS = {
   copy: 'Click an object, then click where the copy goes', delete: 'Click an object to delete it · on a copper-area corner, only the corner goes',
   net: 'Click a pin to start · click to bend · right-click changes the bend · double-click ends',
   bus: 'Click to draw a bus · double-click ends', label: 'Click a net to show its name', junction: 'Click where net wires cross to join them',
-  route: 'Click a pad to start · Enter completes · Backspace steps back · Space: via, next layer · right-click: move the 45° corner',
+  route: 'Click a pad to start · Enter completes · Backspace steps back · Space: via to the next layer, click to place it · right-click: move the 45° corner',
   ripup: 'Click a trace or via to turn it back into an airwire', polygon: 'Click the corners · double-click closes the area · Ratsnest fills it with copper · Backspace steps back',
   hole: 'Click to place a mounting hole', text: 'Click to place text', line: 'Click to draw · double-click ends',
   circle: 'Click the centre, then the edge', rect: 'Click one corner, then the opposite one',
@@ -202,6 +203,7 @@ async function refresh(fit = false) {
     S.grid = sc.grid;
     S.pins = sc.pins || [];
     S.lands = S.view === 'brd' ? await call('route_anchors').catch(() => []) : [];
+    S.corners = S.view === 'brd' ? await call('pad_corners').catch(() => null) : null;
     S.airwires = sc.airwires;
   } else {
     painter.setScene([]);
@@ -253,7 +255,8 @@ function renderChrome() {
   $('#themebox').innerHTML = act('settings', 'gear', 'Settings (Ctrl+,)', false) + act('theme', 'theme', 'Light / dark', false);
   $('#topbar').classList.toggle('hidden', !editing && !open);
   $('#actions').innerHTML = editing ? (lib ? '' : act('check', 'check', S.view === 'sch' ? 'Check the schematic (ERC)' : 'Check the board (DRC)', false, S.view === 'sch' ? 'ERC' : 'DRC'))
-    + (S.view === 'brd' ? act('ratsnest', 'rats', 'Ratsnest: recalculate the unrouted connections (airwires)', !st.brd, 'Ratsnest') : '')
+    + (S.view === 'brd' ? act('ratsnest', 'rats', 'Ratsnest: pour the copper areas again and recalculate the airwires', !st.brd, 'Ratsnest')
+      + act('airwires', 'airwires', 'Update the airwires only: copper areas are not poured again', !st.brd, 'Airwires') : '')
     + (S.view === 'brd' ? act('preview', 'preview','Preview the board as it will be manufactured', !st.brd, 'Preview') : '')
     + (S.view === 'brd' ? act('view3d', 'view3d', 'See the board in 3D', !st.brd, '3D') : '')
     + (S.view === 'brd' ? act('export', 'export', 'Make factory files (Gerber, drill, parts list)', !st.brd, 'Export') : '')
@@ -397,7 +400,9 @@ function renderPanel() {
     el.innerHTML = `<div class="muted">Click something on the drawing to see and change its details.</div>
       <div style="height:16px"></div><div class="stack">`
       + (S.view === 'lib' ? '<button class="btn primary" data-act="showlibrary">Devices, symbols and footprints</button>'
-        : '<button class="btn primary" data-act="addpart">Add a part…</button><button class="btn" data-act="makepart">Make your own part…</button>') + '</div>';
+        : '<button class="btn primary" data-act="addpart">Add a part…</button><button class="btn" data-act="makepart">Make your own part…</button>') + '</div>'
+      + (S.view === 'brd' && S.corners ? cornersBox() : '');
+    cornersWire(el);
   }
 }
 
@@ -411,8 +416,13 @@ function draw(inMotion) {
 }
 function paintNow(inMotion) {
   const held = S.drag?.moving ? S.drag : S.carry;
-  painter.liftAir = S.view === 'brd' && !!held && !held.preview?.grip;
-  painter.lifted = painter.liftAir ? S.selected : null;
+  const lifting = S.view === 'brd' && !!held && !held.preview?.grip;
+  // Airwires that move are drawn on top, so the picture goes without them.
+  painter.liftAir = lifting || !!S.route?.air;
+  painter.lifted = lifting ? S.selected : null;
+  // A highlight lasts while what it picked out stays selected and at rest.
+  const lit = !held && S.selected.size && S.lit?.set === S.selected ? S.lit : null;
+  if (painter.lit !== lit) painter.setLit(lit);
   if (S.screen !== 'edit') return;
   backdrop();
   painter.draw(S.prefs.gridShow ? S.grid : 0, overlay, inMotion === true, () => draw());
@@ -477,7 +487,8 @@ const overlay = {
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
     const px = 1 / p.view.k;
     ctx.globalAlpha = 0.85;
-    const picked = S.selected.size ? p.scene.filter(pr => S.selected.has(pr.o)) : [];
+    // A highlight is already drawn bright in the picture underneath.
+    const picked = S.selected.size && !p.lit ? p.scene.filter(pr => S.selected.has(pr.o)) : [];
     const held = S.drag?.moving ? S.drag : S.carry;
     // A trace or area side held on its own changes shape instead of travelling.
     const offset = held && !held.preview?.grip ? [S.snap[0] - held.from[0], S.snap[1] - held.from[1]] : null;
@@ -526,6 +537,7 @@ const overlay = {
       line([[s[0] - w / 2, s[1] - h / 2], [s[0] + w / 2, s[1] - h / 2], [s[0] + w / 2, s[1] + h / 2], [s[0] - w / 2, s[1] + h / 2], [s[0] - w / 2, s[1] - h / 2]], 0, accent);
     }
     if (S.route) paintRoute(ctx, p);
+    if (S.route?.air) paintAirwires(ctx, p);
     if (S.tool === 'route' && S.on) paintLand(ctx, p, S.on, accent);
     if (S.shape) {
       if (S.tool === 'circle') {
@@ -571,7 +583,7 @@ function track(e) {
     if (pin) S.snap = [round4(pin[0]), round4(pin[1])];
   }
   // Routing takes hold of pads, vias and trace ends; Alt lets go of them.
-  S.on = S.tool === 'route' && S.prefs.snapPads && !e.altKey ? landUnder(S.mouse) : null;
+  S.on = S.tool === 'route' && S.prefs.snapPads && !e.altKey ? landUnder(S.mouse) || (S.route?.pending ? connectNear(S.route, S.mouse) : null) : null;
   if (S.on) S.snap = [S.on[0], S.on[1]];
   const u = S.units || 'mm', places = u === 'mm' ? 3 : u === 'mil' ? 1 : 4;
   const shown = v => (v / UNIT_MM[u]).toFixed(places);
@@ -734,6 +746,8 @@ async function clickTool() {
       return;
     }
     const r = S.route;
+    // After Space, the click says where the via goes.
+    if (r.pending) { await placeVia(S.on ? S.snap.slice() : at); return; }
     const near = S.on ? S.snap : S.mouse;
     const hit = await call('signal_at', { x: near[0], y: near[1], tol: tolerance(), layer: r.layer });
     if (hit && hit.signal === r.signal && hit.layer === r.layer && Math.hypot(hit.at[0] - r.last[0], hit.at[1] - r.last[1]) > 0.01) {
@@ -1142,11 +1156,40 @@ async function exportFiles(groups = []) {
   if (!folder) return;
   try {
     const files = await call('export_some', { folder, groups });
-    const shorted = await call('overlaps', {});
-    toast(shorted.length
-      ? `Files written, but copper areas of ${shorted.join(', ')} overlap and will short. Give one a higher Rank number, or run Check.`
-      : `${files.length} factory files written to ${folder}/${S.state.name}_manufacturing`, shorted.length > 0);
+    await exported(`${files.length} factory files written to ${folder}/${S.state.name}_manufacturing`);
   } catch (e) { toast(String(e), true); }
+}
+
+async function exportZip(groups = []) {
+  let path = await invoke('pick_path', { kind: 'zip', name: `${S.state.name}_gerber.zip` });
+  if (!path) return;
+  if (!/\.zip$/i.test(path)) path += '.zip';
+  try {
+    const count = await call('export_zip', { path, groups });
+    await exported(`${count} factory files zipped into ${path}`);
+  } catch (e) { toast(String(e), true); }
+}
+
+// Makes the files a CAM job lists, under its names, as one zip.
+async function exportJob(job) {
+  job = job || await invoke('pick_path', { kind: 'cam', name: '' });
+  if (!job) return;
+  let path = await invoke('pick_path', { kind: 'zip', name: `${S.state.name}_gerber.zip` });
+  if (!path) return;
+  if (!/\.zip$/i.test(path)) path += '.zip';
+  try {
+    const made = await call('cam_job', { job, path });
+    const left = made.left_out.length ? ` Not made: ${made.left_out.join(', ')}.` : '';
+    await exported(`${made.count} files zipped into ${path}.${left}`);
+  } catch (e) { toast(String(e), true); }
+}
+
+// Says what was written, unless overlapping copper areas need saying first.
+async function exported(done) {
+  const shorted = await call('overlaps', {});
+  toast(shorted.length
+    ? `Files written, but copper areas of ${shorted.join(', ')} overlap and will short. Give one a higher Rank number, or run Check.`
+    : done, shorted.length > 0);
 }
 
 async function saveImage() {
@@ -1205,6 +1248,12 @@ async function goIssue(k) {
 
 const actions = {
   ratsnest: () => setTool('rats'),
+  airwires: async () => {
+    const n = await act('airwires');
+    if (n === null) return;
+    toast(n === 0 ? 'All connections are routed.' : `Airwires updated: ${n} left.`);
+    if (S.route) findAirwire(S.route);
+  },
   preview: () => openPreview(),
   view3d: () => openView3d(),
   new: () => guard(newDesign),
@@ -1224,7 +1273,12 @@ const actions = {
   makeboard: async () => { await act('board'); fitView(); draw(); },
   sheetadd: async () => { await act('sheet_add'); S.sheet = S.state.sheets - 1; await refresh(); painter.fit([-25, -40, 100, 50]); draw(); },
   sheetdel: () => act('sheet_delete'),
-  bend: () => { const o = bendOrder(); S[bendKey()] = o[(o.indexOf(S[bendKey()]) + 1) % o.length]; renderOptions(); draw(); previewRoute(); },
+  bend: () => {
+    const o = bendOrder();
+    S[bendKey()] = o[(o.indexOf(S[bendKey()]) + 1) % o.length];
+    renderOptions(); draw(); previewRoute();
+    setPrefs({ prefs: { [S.tool === 'route' ? 'routeBend' : 'wireBend']: S[bendKey()] } });
+  },
   rot: () => act('rotate', { ids: [...S.selected] }),
   mir: () => act('mirror', { ids: [...S.selected] }),
   del: () => { const ids = [...S.selected]; S.selected.clear(); return act('delete', { ids }); },
@@ -1269,13 +1323,13 @@ document.addEventListener('change', async e => {
   const d = e.target.dataset, v = e.target.value;
   if (d.prop && S.selected.size === 1) await act('set', { id: [...S.selected][0], key: d.prop, value: d.length !== undefined && !Number.isNaN(typedLength(v)) ? String(typedLength(v)) : v });
   if (d.opt === 'grid') await act('grid', { mm: +v });
-  else if (d.opt === 'width') S.opts.width = +v;
-  else if (d.opt === 'drill') S.opts.drill = +v || S.prefs.viaDrill;
-  else if (d.opt === 'layer') { S.opts.layer = +v; draw(); }
+  else if (d.opt === 'width') { S.opts.width = +v; rememberSize('width', +v); }
+  else if (d.opt === 'drill') { S.opts.drill = +v || S.prefs.viaDrill; rememberSize('drill', S.opts.drill); }
+  else if (d.opt === 'layer') { if (S.route) await switchLayer(+v); else { S.opts.layer = +v; draw(); } }
   else if (d.opt === 'drawLayer') S.opts.drawLayer[drawKey()] = +v;
   else if (d.opt === 'signal') S.opts.signal = v;
   else if (d.opt === 'viaSignal') S.opts.viaSignal = v;
-  else if (['moveMode', 'obstacles', 'loops'].includes(d.opt)) S.opts[d.opt] = v;
+  else if (['moveMode', 'obstacles', 'loops'].includes(d.opt)) { S.opts[d.opt] = v; setPrefs({ prefs: { [d.opt]: v } }); previewRoute(); }
   else if (d.opt === 'miter') S.opts.miter = +v || 1.27;
   else if (d.opt?.includes('.')) { const [tool, k] = d.opt.split('.'); S.opts[tool][k] = k === 'layer' ? +v : v; draw(); }
   if (d.attr !== undefined) await act('attribute', { id: [...S.selected][0], name: d.attr, value: v });

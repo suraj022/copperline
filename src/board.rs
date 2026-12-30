@@ -53,10 +53,10 @@ pub fn pad_shape(pad: &Node, place: &Place, rules: &Rules) -> Shape {
     }
 }
 
-pub fn smd_shape(smd: &Node, place: &Place, grow: f64) -> Shape {
+pub fn smd_shape(smd: &Node, place: &Place, grow: f64, rules: &Rules) -> Shape {
     let p = place.then(smd.f("x"), smd.f("y"), Rot::parse(smd.s("rot")));
     let (hx, hy) = (smd.f("dx") / 2.0, smd.f("dy") / 2.0);
-    let r = hx.min(hy) * (smd.f("roundness") / 100.0).clamp(0.0, 1.0);
+    let r = hx.min(hy) * rules.smd_roundness(smd);
     let (ix, iy) = (hx - r, hy - r);
     let pts: Vec<Pt> = [(-ix, -iy), (ix, -iy), (ix, iy), (-ix, iy)].iter().map(|q| p.pt(*q)).collect();
     let pts = if ix < 1e-9 && iy < 1e-9 {
@@ -177,7 +177,7 @@ pub fn copper(brd: &Node, rules: &Rules) -> Vec<Copper> {
                     let l = c.i("layer") as u16;
                     let l = if place.rot.mirror { flip_layer(l) } else { l };
                     out.push(Copper {
-                        shape: smd_shape(c, &place, 0.0),
+                        shape: smd_shape(c, &place, 0.0, rules),
                         layers: layer_bit(l),
                         signal,
                         kind: Kind::Smd,
@@ -383,7 +383,7 @@ pub fn package_box(pkg: &Node, rules: &Rules) -> (f64, f64, f64, f64) {
     for c in &pkg.children {
         match c.tag.as_str() {
             "pad" => take(pad_shape(c, &zero, rules)),
-            "smd" => take(smd_shape(c, &zero, 0.0)),
+            "smd" => take(smd_shape(c, &zero, 0.0, &rules)),
             "wire" => {
                 let (p, q) = ends(c);
                 take(Shape::capsule(p, q, c.f("width")))

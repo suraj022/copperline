@@ -253,6 +253,18 @@ fn center_of(body: &Node, ids: &[u64]) -> Pt {
     (((b.0 + b.2) / 2.0 / g).round() * g, ((b.1 + b.3) / 2.0 / g).round() * g)
 }
 
+/// Changes each chosen object once. A part takes its name and value lettering
+/// with it, so lettering chosen along with its part is not changed again.
+fn transform_chosen(n: &mut Node, set: &HashSet<u64>, xf: &Xf, on_board: bool) {
+    if set.contains(&n.id) {
+        transform(n, xf, on_board);
+        return;
+    }
+    for c in &mut n.children {
+        transform_chosen(c, set, xf, on_board);
+    }
+}
+
 /// Moves, rotates or mirrors objects. Wires attached to their pins, pads or
 /// ends follow: moves keep the wires' angles, turns stretch them.
 pub fn apply(p: &mut Project, view: View, sheet: usize, ids: &[u64], kind: &str, dx: f64, dy: f64) -> Result<(), String> {
@@ -314,11 +326,7 @@ pub fn shift(body: &mut Node, view: View, sheet: usize, ids: &[u64], kind: &str,
         anchors.clear();
     }
     let on_board = view == View::Brd;
-    walk(body, &mut |n| {
-        if set.contains(&n.id) {
-            transform(n, &xf, on_board);
-        }
-    });
+    transform_chosen(body, &set, &xf, on_board);
     // The neighbours follow. Points a new corner of a net must keep off:
     let mut taken: HashSet<(i64, i64)> = HashSet::new();
     if view == View::Sch {
@@ -517,6 +525,8 @@ pub fn duplicate(p: &mut Project, view: View, sheet: usize, ids: &[u64], dx: f64
             let Some(mut n) = body.find(id).cloned() else { continue };
             n.renew_ids();
             match n.tag.as_str() {
+                // Lettering is copied with its part, not on its own.
+                "attribute" => {}
                 "instance" => {
                     let Some(mut part) = body.named("parts", n.s("part")).cloned() else { continue };
                     let prefix: String = part.s("name").trim_end_matches(|c: char| c.is_ascii_digit()).to_string();
@@ -864,6 +874,7 @@ pub fn route(p: &mut Project, signal: &str, segs: &[(Pt, Pt, u16)], vias: &[Pt],
         if let (true, Some(first), Some(last)) = (tidy, runs.first(), runs.last()) {
             crate::drag::remove_loop(body, signal, (first.0, first.2), (last.1, last.2), &made);
         }
+        crate::drag::join_signal(body, signal, &made);
         Ok(())
     })
 }

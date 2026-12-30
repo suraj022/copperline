@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-struct Gerber {
+pub(crate) struct Gerber {
     body: String,
     apertures: Vec<i64>,
     current: usize,
@@ -21,7 +21,7 @@ fn coord(v: f64) -> i64 {
 }
 
 impl Gerber {
-    fn new() -> Gerber {
+    pub(crate) fn new() -> Gerber {
         Gerber { body: String::new(), apertures: vec![], current: usize::MAX }
     }
     fn aperture(&mut self, d: f64) {
@@ -87,7 +87,7 @@ impl Gerber {
             }
         }
     }
-    fn finish(self, function: &str) -> String {
+    pub(crate) fn finish(self, function: &str) -> String {
         let mut out = format!(
             "%TF.GenerationSoftware,Copperline,0.1*%\n%TF.FileFunction,{function}*%\n%FSLAX34Y34*%\n%MOMM*%\nG01*\n%LPD*%\n"
         );
@@ -113,16 +113,28 @@ fn draw_prim(g: &mut Gerber, p: &Prim) {
     }
 }
 
-struct Board {
+pub(crate) struct Board {
     rules: Rules,
     copper: Vec<Copper>,
     prims: Vec<Prim>,
 }
 
 impl Board {
+    pub(crate) fn of(doc: &Doc) -> Board {
+        let brd = doc.body();
+        let rules = Rules::of(Some(brd));
+        Board { copper: board::copper(brd, &rules), prims: scene::board_scene(doc, &[]).prims, rules }
+    }
+
     fn copper_file(&self, brd: &crate::xml::Node, layer: u16, function: &str) -> String {
-        let bit = board::layer_bit(layer);
         let mut g = Gerber::new();
+        self.copper_into(&mut g, brd, layer);
+        g.finish(function)
+    }
+
+    /// Everything that is copper on one layer: poured areas, pads, vias, traces.
+    pub(crate) fn copper_into(&self, g: &mut Gerber, brd: &crate::xml::Node, layer: u16) {
+        let bit = board::layer_bit(layer);
         // Poured copper first, as one: each piece, then its holes cleared.
         let pours = pour::with(brd, &self.rules, &self.copper);
         let on_layer: Vec<&pour::Pour> = pours.iter().filter(|p| p.layer == layer && !p.empty).collect();
@@ -140,7 +152,6 @@ impl Board {
         for c in self.copper.iter().filter(|c| c.layers & bit != 0) {
             g.shape(&c.shape);
         }
-        g.finish(function)
     }
 
     /// Solder mask openings (`paste` false) or solder paste stencil: the
@@ -163,9 +174,9 @@ impl Board {
                         continue;
                     }
                     if paste && c.s("cream") != "no" {
-                        out.push(board::smd_shape(c, &place, -self.rules.len("mlMinCreamFrame")));
+                        out.push(board::smd_shape(c, &place, -self.rules.len("mlMinCreamFrame"), &self.rules));
                     } else if !paste && c.s("stop") != "no" {
-                        out.push(board::smd_shape(c, &place, self.rules.stop_frame(c.f("dx").min(c.f("dy")))));
+                        out.push(board::smd_shape(c, &place, self.rules.stop_frame(c.f("dx").min(c.f("dy"))), &self.rules));
                     }
                 }
             }
@@ -192,27 +203,39 @@ impl Board {
 
     fn mask_file(&self, brd: &crate::xml::Node, top: bool, paste: bool, function: &str) -> String {
         let mut g = Gerber::new();
+        self.openings_into(&mut g, brd, top, paste);
+        g.finish(function)
+    }
+
+    pub(crate) fn openings_into(&self, g: &mut Gerber, brd: &crate::xml::Node, top: bool, paste: bool) {
+        g.polarity(true);
         let (shapes, drawn) = self.openings(brd, top, paste);
         for s in &shapes {
             g.shape(s);
         }
-        for p in self.prims.iter().filter(|p| p.l == drawn) {
-            draw_prim(&mut g, p);
+        self.drawn_into(g, &[drawn]);
+    }
+
+    /// What is drawn on these layers, as it is.
+    pub(crate) fn drawn_into(&self, g: &mut Gerber, layers: &[u16]) {
+        for p in self.prims.iter().filter(|p| layers.contains(&p.l)) {
+            draw_prim(g, p);
         }
-        g.finish(function)
     }
 
     fn layers_file(&self, layers: &[u16], function: &str) -> String {
         let mut g = Gerber::new();
-        for p in self.prims.iter().filter(|p| layers.contains(&p.l)) {
-            draw_prim(&mut g, p);
-        }
+        self.drawn_into(&mut g, layers);
         g.finish(function)
     }
 }
 
 /// Every drilled hole: diameter, place and the copper layers it goes through.
 fn drills(brd: &crate::xml::Node) -> Vec<(f64, Pt, (u16, u16))> {
+    drills_of(brd, true, true, true)
+}
+
+pub(crate) fn drills_of(brd: &crate::xml::Node, plated: bool, unplated: bool, vias: bool) -> Vec<(f64, Pt, (u16, u16))> {
     let mut out = vec![];
     let through = (1, 16);
     let mut add = |d: f64, p: Pt, span: (u16, u16)| {
@@ -223,17 +246,17 @@ fn drills(brd: &crate::xml::Node) -> Vec<(f64, Pt, (u16, u16))> {
     for e in brd.list("elements") {
         if let Some(pkg) = board::package(brd, e) {
             let place = place_of(e);
-            for c in pkg.children.iter().filter(|c| c.tag == "pad" || c.tag == "hole") {
+            for c in pkg.children.iter().filter(|c| (c.tag == "pad" && plated) || (c.tag == "hole" && unplated)) {
                 add(c.f("drill"), place.pt((c.f("x"), c.f("y"))), through);
             }
         }
     }
     for s in brd.list("signals") {
-        for v in s.children.iter().filter(|c| c.tag == "via") {
+        for v in s.children.iter().filter(|c| c.tag == "via" && vias) {
             add(v.f("drill"), (v.f("x"), v.f("y")), board::via_span(v));
         }
     }
-    for h in brd.list("plain").iter().filter(|h| h.tag == "hole") {
+    for h in brd.list("plain").iter().filter(|h| h.tag == "hole" && unplated) {
         add(h.f("drill"), (h.f("x"), h.f("y")), through);
     }
     out
@@ -242,9 +265,14 @@ fn drills(brd: &crate::xml::Node) -> Vec<(f64, Pt, (u16, u16))> {
 /// One Excellon file for each pair of layers that is drilled between, through
 /// holes first.
 pub fn drill_files(brd: &crate::xml::Node) -> Vec<(String, String)> {
+    excellon(drills(brd)).into_iter().map(|((from, to), text)| (format!("drill_{from}_{to}.xln"), text)).collect()
+}
+
+/// The text of the drill file of each layer span; through holes always have one.
+pub(crate) fn excellon(found: Vec<(f64, Pt, (u16, u16))>) -> Vec<((u16, u16), String)> {
     let mut spans: BTreeMap<(u16, u16), BTreeMap<i64, Vec<Pt>>> = BTreeMap::new();
     spans.entry((1, 16)).or_default();
-    for (d, p, span) in drills(brd) {
+    for (d, p, span) in found {
         spans.entry(span).or_default().entry((d * 1000.0).round() as i64).or_default().push(p);
     }
     spans
@@ -262,7 +290,7 @@ pub fn drill_files(brd: &crate::xml::Node) -> Vec<(String, String)> {
                 }
             }
             out.push_str("T0\nM30\n");
-            (format!("drill_{from}_{to}.xln"), out)
+            ((from, to), out)
         })
         .collect()
 }
@@ -502,6 +530,48 @@ fn group(path: &str) -> &'static str {
 
 /// The chosen parts of the manufacturing set; all of it when nothing is named.
 pub fn export_some(doc: &Doc, folder: &Path, name: &str, want: &[&str]) -> Result<Vec<PathBuf>, String> {
+    let base = folder.join(format!("{name}_manufacturing"));
+    let mut made = vec![];
+    for (rel, text) in file_set(doc, want) {
+        let path = base.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        made.push(path);
+    }
+    Ok(made)
+}
+
+/// The same files as one zip to send to a board maker. Gerber and drill files
+/// lie at its top level, where upload pages look for them. Returns how many
+/// files went in.
+pub fn export_zip(doc: &Doc, path: &Path, want: &[&str]) -> Result<usize, String> {
+    let files: Vec<(String, String)> = file_set(doc, want)
+        .into_iter()
+        .map(|(rel, text)| match rel.strip_prefix("GerberFiles/").or_else(|| rel.strip_prefix("DrillFiles/")) {
+            Some(top) => (top.to_string(), text),
+            None => (rel, text),
+        })
+        .collect();
+    zip_files(path, &files)?;
+    Ok(files.len())
+}
+
+pub(crate) fn zip_files(path: &Path, files: &[(String, String)]) -> Result<(), String> {
+    use std::io::Write as _;
+    let fail = |e: &dyn std::fmt::Display| format!("Could not write the zip: {e}");
+    // Made in memory first, so a failure leaves no half-written zip behind.
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (entry, text) in files {
+        zip.start_file(entry.as_str(), zip::write::SimpleFileOptions::default()).map_err(|e| fail(&e))?;
+        zip.write_all(text.as_bytes()).map_err(|e| fail(&e))?;
+    }
+    let bytes = zip.finish().map_err(|e| fail(&e))?.into_inner();
+    std::fs::write(path, bytes).map_err(|e| fail(&e))?;
+    Ok(())
+}
+
+/// Each manufacturing file as its place in the set and its text.
+fn file_set(doc: &Doc, want: &[&str]) -> Vec<(String, String)> {
     let brd = doc.body();
     let rules = Rules::of(Some(brd));
     let b = Board { copper: board::copper(brd, &rules), prims: scene::board_scene(doc, &[]).prims, rules };
@@ -532,13 +602,6 @@ pub fn export_some(doc: &Doc, folder: &Path, name: &str, want: &[&str]) -> Resul
         ("Assembly/pick_and_place_back.csv".to_string(), placement(brd, true)),
     ]);
     files.extend(drill_files(brd).into_iter().map(|(file, text)| (format!("DrillFiles/{file}"), text)));
-    let base = folder.join(format!("{name}_manufacturing"));
-    let mut made = vec![];
-    for (rel, text) in files.into_iter().filter(|f| want.is_empty() || want.contains(&group(&f.0))) {
-        let path = base.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| e.to_string())?;
-        made.push(path);
-    }
-    Ok(made)
+    files.retain(|f| want.is_empty() || want.contains(&group(&f.0)));
+    files
 }

@@ -304,12 +304,16 @@ fn drag_wire(list: &mut Vec<Node>, id: u64, d: &Drag, ortho: bool, pins: &[Pt]) 
     let end = [a, b].into_iter().filter(|p| dist(*p, d.at) <= near).min_by(|x, y| dist(*x, d.at).total_cmp(&dist(*y, d.at)));
     // An end on a pad stays there, so taking hold there slides the wire.
     if let Some(p) = end.filter(|p| !pinned(*p) || d.mode == Mode::Off) {
-        drag_corner(list, id, p, at(add(p, by)), d.mode, ortho);
+        let mut to = at(add(p, by));
+        if d.mode == Mode::Keep {
+            to = flatten(list, &w, p, to, reach(&w, d), ortho);
+        }
+        drag_corner(list, id, p, to, d.mode, ortho);
         return Ok(());
     }
     if d.mode == Mode::Keep && w.f("curve") == 0.0 && dist(a, b) > 1e-6 {
         let u = unit(sub(b, a));
-        let t = dot(by, (-u.1, u.0));
+        let t = settle(list, &w, (-u.1, u.0), dot(by, (-u.1, u.0)), reach(&w, d), &pinned);
         if t.abs() < 1e-4 {
             return Ok(());
         }
@@ -348,6 +352,122 @@ fn drag_wire(list: &mut Vec<Node>, id: u64, d: &Drag, ortho: bool, pins: &[Pt]) 
         }
     }
     Ok(())
+}
+
+// ---------- lines brought together ----------
+
+/// How close two runs of a trace must be brought to become one: within the
+/// trace's own width, or what the pointer can tell apart, whichever is more.
+fn reach(w: &Node, d: &Drag) -> f64 {
+    w.f("width").max(d.tol.min(0.5))
+}
+
+/// Where a slide of `t` should come to rest: in line with a parallel run of the
+/// same trace, or with the pad or via it leads to, when brought nearly there.
+fn settle(list: &[Node], w: &Node, n: Pt, t: f64, reach: f64, pinned: &dyn Fn(Pt) -> bool) -> f64 {
+    let (a, b) = ends(w);
+    let u = unit(sub(b, a));
+    let layer = w.i("layer");
+    let mut seen = vec![w.id];
+    let mut front = vec![a, b];
+    let mut lines = vec![];
+    // A few pieces out from each end is as far as a jog goes.
+    for _ in 0..3 {
+        let mut next = vec![];
+        for q in front {
+            if pinned(q) {
+                lines.push(dot(sub(q, a), n));
+                continue;
+            }
+            for i in meeting(list, layer, q, &seen) {
+                let x = &list[i];
+                let (c, e) = ends(x);
+                seen.push(x.id);
+                next.push(if same(c, q) { e } else { c });
+                let v = unit(sub(e, c));
+                if x.f("curve") == 0.0 && (u.0 * v.1 - u.1 * v.0).abs() <= 1e-6 {
+                    lines.push(dot(sub(c, a), n));
+                }
+            }
+        }
+        front = next;
+    }
+    lines.extend(front.into_iter().filter(|q| pinned(*q)).map(|q| dot(sub(q, a), n)));
+    // Only when heading for it, and more than half way there.
+    lines
+        .into_iter()
+        .filter(|line| line.abs() > 1e-3 && line * t > 0.0 && (line - t).abs() <= reach.min(line.abs() / 2.0))
+        .min_by(|x, y| (x - t).abs().total_cmp(&(y - t).abs()))
+        .unwrap_or(t)
+}
+
+/// A dragged corner that is nearly on the straight line between its two
+/// neighbours goes onto it, when that line is one a trace may run along.
+fn flatten(list: &[Node], w: &Node, p: Pt, to: Pt, reach: f64, ortho: bool) -> Pt {
+    let near = meeting(list, w.i("layer"), p, &[]);
+    let [i, j] = near.as_slice() else { return to };
+    let far = |w: &Node| if same(ends(w).0, p) { ends(w).1 } else { ends(w).0 };
+    let (a, b) = (far(&list[*i]), far(&list[*j]));
+    let (dx, dy) = sub(b, a);
+    let straight = dx.abs() < 1e-3 || dy.abs() < 1e-3 || (!ortho && (dx.abs() - dy.abs()).abs() < 1e-3);
+    if !straight || dist(a, b) < 1e-3 {
+        return to;
+    }
+    let u = unit((dx, dy));
+    let along = dot(sub(to, a), u);
+    let on = add(a, scaled(u, along));
+    if dist(on, to) <= reach && along > 0.0 && along < dist(a, b) {
+        at(on)
+    } else {
+        to
+    }
+}
+
+/// Makes one wire of two that carry straight on from each other, where nothing
+/// else joins between them and one of the two is among `touched`. The wire
+/// `keep`, when given, is the one that stays.
+fn join_straight(list: &mut Vec<Node>, touched: &HashSet<u64>, keep: Option<u64>, pins: &[Pt]) {
+    let plain = |w: &Node| w.tag == "wire" && w.i("layer") != 19 && w.f("curve") == 0.0;
+    let mut touched = touched.clone();
+    loop {
+        let mut found = None;
+        'search: for (i, w) in list.iter().enumerate().filter(|(_, w)| plain(w)) {
+            let (a, b) = ends(w);
+            for (p, far) in [(a, b), (b, a)] {
+                if pins.iter().any(|q| same(*q, p)) || list.iter().any(|j| j.tag == "junction" && same((j.f("x"), j.f("y")), p)) {
+                    continue;
+                }
+                let others = meeting(list, w.i("layer"), p, &[w.id]);
+                let [j] = others.as_slice() else { continue };
+                let x = &list[*j];
+                let alike = plain(x) && (x.f("width") - w.f("width")).abs() < 1e-6 && x.get("style") == w.get("style") && x.get("cap") == w.get("cap");
+                if !alike || !(touched.contains(&w.id) || touched.contains(&x.id)) {
+                    continue;
+                }
+                let other = if same(ends(x).0, p) { ends(x).1 } else { ends(x).0 };
+                let (u, v) = (unit(sub(far, p)), unit(sub(other, p)));
+                // Opposite ways out of the shared point, in one straight line.
+                if dot(u, v) < 0.0 && (u.0 * v.1 - u.1 * v.0).abs() < 1e-4 {
+                    found = Some(if Some(x.id) == keep { (*j, i, other, far) } else { (i, *j, far, other) });
+                    break 'search;
+                }
+            }
+        }
+        let Some((stay, go, from, to)) = found else { return };
+        set_end(&mut list[stay], 0, from);
+        set_end(&mut list[stay], 1, to);
+        touched.insert(list[stay].id);
+        list.remove(go);
+    }
+}
+
+/// Joins up the straight runs of one signal around the wires just laid.
+pub fn join_signal(body: &mut Node, signal: &str, touched: &HashSet<u64>) {
+    let Some(id) = body.named("signals", signal).map(|s| s.id) else { return };
+    let pins = pins_for(body, View::Brd, 0, id);
+    if let Some(s) = body.find_mut(id) {
+        join_straight(&mut s.children, touched, None, &pins);
+    }
 }
 
 // ---------- polygons ----------
@@ -560,7 +680,14 @@ fn run(body: &mut Node, view: View, sheet: usize, d: &Drag) -> Result<(), String
     let parent = body.parent_of(id).map(|p| p.id).ok_or("That wire is gone")?;
     let pins = pins_for(body, view, sheet, parent);
     let list = &mut body.find_mut(parent).ok_or("That wire is gone")?.children;
-    drag_wire(list, id, d, view == View::Sch, &pins)
+    let before: HashMap<u64, (Pt, Pt)> = list.iter().filter(|w| w.tag == "wire").map(|w| (w.id, ends(w))).collect();
+    drag_wire(list, id, d, view == View::Sch, &pins)?;
+    let moved: HashSet<u64> = list.iter().filter(|w| w.tag == "wire" && before.get(&w.id) != Some(&ends(w))).map(|w| w.id).collect();
+    // A drag that changed nothing, or only bent a wire, joins nothing.
+    if !moved.is_empty() {
+        join_straight(list, &moved, Some(id), &pins);
+    }
+    Ok(())
 }
 
 /// The open drawing: for the library editor, the symbol or footprint on show.

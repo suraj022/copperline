@@ -88,7 +88,7 @@ impl Scene {
                 _ => align,
             };
         }
-        for s in font::layout(text, size, &align, place, distance) {
+        for s in font::layout(text, size, &align, place, distance, w) {
             self.push("t", l, o, w, flat(&s));
         }
     }
@@ -535,7 +535,7 @@ pub fn board_scene(doc: &Doc, pours: &[pour::Pour]) -> Scene {
                 "smd" => {
                     let l = n.i("layer") as u16;
                     sc.anchor(e.id, place.pt((n.f("x"), n.f("y"))));
-                    sc.shape(if flip { flip_layer(l) } else { l }, e.id, &board::smd_shape(n, &place, 0.0));
+                    sc.shape(if flip { flip_layer(l) } else { l }, e.id, &board::smd_shape(n, &place, 0.0, &rules));
                 }
                 _ => drawn(&mut sc, n, e.id, &place, flip, &vars),
             }
@@ -600,7 +600,7 @@ pub fn library_scene(lib: &Node, container: &str, name: &str) -> Scene {
                 sc.pins.push(at);
             }
             "pad" | "smd" => {
-                let shape = if n.tag == "pad" { board::pad_shape(n, &zero, &rules) } else { board::smd_shape(n, &zero, 0.0) };
+                let shape = if n.tag == "pad" { board::pad_shape(n, &zero, &rules) } else { board::smd_shape(n, &zero, 0.0, &rules) };
                 let layer = if n.tag == "pad" { 17 } else { n.i("layer") as u16 };
                 sc.shape(layer, n.id, &shape);
                 if n.tag == "pad" {
@@ -661,7 +661,7 @@ pub fn preview(lib: &Node, deviceset: &str, device: &str) -> (Scene, Scene) {
                     pkg_sc.shape(17, 0, &board::pad_shape(n, &zero, &rules));
                     pkg_sc.hole(0, (n.f("x"), n.f("y")), n.f("drill"));
                 }
-                "smd" => pkg_sc.shape(n.i("layer") as u16, 0, &board::smd_shape(n, &zero, 0.0)),
+                "smd" => pkg_sc.shape(n.i("layer") as u16, 0, &board::smd_shape(n, &zero, 0.0, &rules)),
                 _ => drawn(&mut pkg_sc, n, 0, &zero, false, &vars),
             }
         }

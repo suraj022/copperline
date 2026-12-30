@@ -375,14 +375,22 @@ impl App {
         })
     }
 
-    fn scene(&mut self, v: View, sheet: usize) -> Result<Value, String> {
+    /// `corners` shows the board with that SMD pad roundness without changing it.
+    fn scene(&mut self, v: View, sheet: usize, corners: Option<f64>) -> Result<Value, String> {
         let name = self.name();
         // Bring calculated polygons up to date before the document is borrowed.
         let pours = match (v, &self.project.brd) {
             (View::Brd, Some(brd)) => pour::shown(brd.body(), &mut self.project.filled),
             _ => vec![],
         };
-        let doc = self.project.doc(v)?;
+        let mut doc = self.project.doc(v)?;
+        let trial;
+        if let (View::Brd, Some(percent)) = (v, corners) {
+            let mut copy = doc.clone();
+            tools::put_corners(copy.body_mut(), Some(percent));
+            trial = copy;
+            doc = &trial;
+        }
         // Polygons that were calculated and came out with no copper at all.
         let mut gone = vec![];
         let mut copper = vec![];
@@ -738,6 +746,7 @@ impl App {
         // The track and drill the signal's net class asks for, if it asks.
         if let Some(signal) = hit["signal"].as_str().and_then(|name| body.named("signals", name)) {
             let number = signal.get("class").unwrap_or("0");
+            hit["class"] = json!(number);
             if let Some(class) = body.list("classes").iter().find(|c| c.s("number") == number) {
                 let (width, drill) = (class.f("width"), class.f("drill"));
                 hit["width"] = json!(width);
@@ -827,7 +836,12 @@ impl App {
             }
             "open" => self.open(s(a, "path")),
             "save" => self.save(a["path"].as_str()),
-            "scene" => self.scene(v, sheet),
+            "scene" => self.scene(v, sheet, a["corners"].as_f64()),
+            "pad_corners" => Ok(tools::corners(self.project.doc(View::Brd)?.body())),
+            "set_pad_corners" => {
+                tools::set_corners(&mut self.project, a["percent"].as_f64())?;
+                done()
+            }
             "pick" => Ok(json!(self.only(a, v, self.pick(f(a, "x"), f(a, "y"), f(a, "tol"), &hidden)))),
             "pick_box" => Ok(json!(self.only(a, v, self.pick_box(pt(&a["a"]), pt(&a["b"]), &hidden)))),
             "info" => self.info(v, sheet, a["id"].as_u64().unwrap_or(0)),
@@ -883,6 +897,21 @@ impl App {
                     }
                 }
                 Ok(json!(out))
+            }
+            "route_air" => {
+                let brd = self.project.brd.as_ref().ok_or("There is no board")?.body();
+                let pours = pour::current(brd, &self.project.filled);
+                let layer = a["layer"].as_u64().unwrap_or(1) as u16;
+                let r = crate::rats::reach(brd, s(a, "signal"), &pours, pt(&a["start"]), layer);
+                let groups: Vec<Vec<[f64; 2]>> = r.groups.iter().map(|g| g.iter().map(|p| [p.0, p.1]).collect()).collect();
+                Ok(json!({"groups": groups, "from": r.from, "airwires": r.airwires}))
+            }
+            "airwires" => {
+                // Only the airwires: copper areas stay as they were last poured.
+                let filled = &self.project.filled;
+                let brd = self.project.brd.as_mut().ok_or("There is no board")?.body_mut();
+                let pours = pour::current(brd, filled);
+                Ok(json!(crate::rats::ratsnest_using(brd, &pours)))
             }
             "route_target" => {
                 let body = self.project.doc(View::Brd)?.body();
@@ -1006,12 +1035,17 @@ impl App {
             }
             "rules_load" => {
                 let text = std::fs::read_to_string(s(a, "path")).map_err(|e| format!("Could not read the rules file: {e}"))?;
-                let values = tools::read_dru(&text);
+                let mut values = tools::read_dru(&text);
                 if values.is_empty() {
                     return Err("That file holds no design rules".into());
                 }
+                let count = values.len();
+                // The file's own rounding takes over from the slider's.
+                if !values.iter().any(|v| v.0 == "srExactRoundness") {
+                    values.push(("srExactRoundness".into(), "no".into()));
+                }
                 tools::set_rules(&mut self.project, &values)?;
-                Ok(json!(values.len()))
+                Ok(json!(count))
             }
             "rules_save" => {
                 let text = tools::write_dru(self.project.doc(View::Brd)?.body());
@@ -1063,7 +1097,27 @@ impl App {
                 done()
             }
             "show" => Ok(json!(tools::named_ids(self.project.doc(v)?.body(), v == View::Brd, sheet, s(a, "name")))),
-            "name_of" => Ok(json!(tools::name_of(self.project.doc(v)?.body(), v == View::Brd, sheet, a["id"].as_u64().unwrap_or(0)))),
+            "pads_on" => {
+                // The pads of a signal, as shapes to draw: points and the width round them.
+                let body = self.project.doc(View::Brd)?.body();
+                let rules = Rules::of(Some(body));
+                let name = s(a, "name");
+                let (top, bottom) = (board::layer_bit(1), board::layer_bit(16));
+                let pads: Vec<Value> = board::copper(body, &rules)
+                    .iter()
+                    .filter(|c| matches!(c.kind, Kind::Pad | Kind::Smd) && c.signal.as_deref().is_some_and(|sig| sig.eq_ignore_ascii_case(name)))
+                    .map(|c| {
+                        let layer = match (c.layers & top != 0, c.layers & bottom != 0) {
+                            (true, true) => 17,
+                            (true, false) => 1,
+                            _ => 16,
+                        };
+                        json!({"l": layer, "w": c.shape.r * 2.0, "p": c.shape.pts.iter().flat_map(|p| [p.0, p.1]).collect::<Vec<_>>()})
+                    })
+                    .collect();
+                Ok(json!(pads))
+            }
+            "name_of" =>Ok(json!(tools::name_of(self.project.doc(v)?.body(), v == View::Brd, sheet, a["id"].as_u64().unwrap_or(0)))),
             "browse" => Ok(tools::browse(self.project.doc(v)?.body(), v == View::Brd)),
             "optimize" => Ok(json!(tools::optimize(&mut self.project, v, sheet)?)),
             "fanout" => Ok(json!(tools::fanout(&mut self.project, a["id"].as_u64().unwrap_or(0), f(a, "width").max(0.1), f(a, "drill").max(0.2))?)),

@@ -160,6 +160,37 @@ pub fn ratsnest_using(brd: &mut crate::xml::Node, pours: &[Pour]) -> usize {
     total
 }
 
+/// What it takes to move a signal's airwire while it is being routed: where its
+/// separately connected pieces can be reached, which piece `start` is on, and
+/// the airwires drawn for it now.
+pub struct Reach {
+    pub groups: Vec<Vec<Pt>>,
+    pub from: usize,
+    pub airwires: Vec<u64>,
+}
+
+pub fn reach(brd: &crate::xml::Node, signal: &str, pours: &[Pour], start: Pt, layer: u16) -> Reach {
+    let rules = Rules::of(Some(brd));
+    let copper = board::copper(brd, &rules);
+    let members = by_signal(&copper);
+    let own: Vec<&Pour> = pours.iter().filter(|p| p.signal == signal).collect();
+    let pieces = members.get(signal).map(|m| clusters(&copper, m, &own)).unwrap_or_default();
+    let bit = board::layer_bit(layer);
+    // The piece whose copper on this layer is nearest to where the route began.
+    let off = |g: &Vec<usize>| {
+        g.iter()
+            .map(|&i| copper[i].shape.point_dist(start).max(0.0) + if copper[i].layers & bit == 0 { 1e-3 } else { 0.0 })
+            .fold(f64::MAX, f64::min)
+    };
+    let from = (0..pieces.len()).min_by(|&a, &b| off(&pieces[a]).total_cmp(&off(&pieces[b]))).unwrap_or(0);
+    let groups = pieces.iter().map(|g| g.iter().flat_map(|&i| copper[i].anchors.iter().copied()).collect()).collect();
+    let airwires = brd
+        .named("signals", signal)
+        .map(|s| s.children.iter().filter(|c| c.tag == "wire" && c.i("layer") == 19).map(|c| c.id).collect())
+        .unwrap_or_default();
+    Reach { groups, from, airwires }
+}
+
 pub fn pads_of(copper: &[Copper], g: &[usize]) -> Vec<String> {
     g.iter().filter(|&&i| matches!(copper[i].kind, Kind::Pad | Kind::Smd)).map(|&i| copper[i].label.clone()).collect()
 }

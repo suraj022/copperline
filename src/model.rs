@@ -207,6 +207,27 @@ impl Rules {
     pub fn text(&self, k: &str) -> &str {
         self.map.get(k).map(|v| v.as_str()).unwrap_or("")
     }
+    /// How round an SMD pad's corners are: 0 square, 1 fully round ends.
+    /// The board's share (`srRoundness`, within its two radius limits) only
+    /// makes a pad rounder than its part drew it, unless the board asks for
+    /// exactly that share on every pad.
+    pub fn smd_roundness(&self, smd: &Node) -> f64 {
+        let own = (smd.f("roundness") / 100.0).clamp(0.0, 1.0);
+        let share = self.num("srRoundness").clamp(0.0, 1.0);
+        if self.text("srExactRoundness") == "yes" {
+            return share;
+        }
+        let half = smd.f("dx").min(smd.f("dy")) / 2.0;
+        if share <= 0.0 || half <= 0.0 {
+            return own;
+        }
+        let (lo, hi) = (self.len("srMinRoundness"), self.len("srMaxRoundness"));
+        let mut radius = (share * half).max(lo);
+        if hi > 0.0 {
+            radius = radius.min(hi.max(lo));
+        }
+        own.max((radius / half).min(1.0))
+    }
     pub fn two_layers(&self) -> bool {
         self.map.get("layerSetup").map(|s| s.contains("16")).unwrap_or(true)
     }

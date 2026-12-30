@@ -146,6 +146,7 @@ async function moreClicks(t, at) {
     case 'show': {
       const ids = await pickAt();
       if (ids.length) await showSame(ids[0]);
+      else await select([]);
       return true;
     }
     case 'split': {
@@ -274,12 +275,41 @@ function centreOn(ids) {
   draw();
 }
 
-async function showName(name) {
+// Picks out a part or net and dims the rest. The view stays where it is unless
+// it was asked to find the thing.
+async function showName(name, find) {
   const ids = await call('show', { name });
   if (!ids.length) return toast(`Nothing called ${name} here.`, true);
+  // A net's pads belong to their parts, so they are asked for on their own.
+  const pads = S.view === 'brd' ? await call('pads_on', { name }) : [];
   await select(ids);
-  message(`Showing ${name}`);
-  centreOn(ids);
+  S.lit = litUp(new Set(ids), pads, name);
+  S.lit.set = S.selected;
+  message(`Showing ${name} · Esc or a click elsewhere ends it`);
+  if (find) centreOn(ids);
+  draw();
+}
+
+// Which names stay bright too: those saying the net's name, or lying on the part.
+function litUp(ids, pads, name) {
+  const boxes = [];
+  if (!pads.length) {
+    const found = new Map();
+    for (const pr of painter.scene) {
+      if (!ids.has(pr.o) || pr.k === 'g') continue;
+      const b = found.get(pr.o) || [Infinity, Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < pr.p.length; i += 2) {
+        b[0] = Math.min(b[0], pr.p[i]); b[1] = Math.min(b[1], pr.p[i + 1]);
+        b[2] = Math.max(b[2], pr.p[i]); b[3] = Math.max(b[3], pr.p[i + 1]);
+      }
+      found.set(pr.o, b);
+    }
+    boxes.push(...found.values());
+  }
+  const want = name.toLowerCase();
+  const keeps = (x, y, text) => text.toLowerCase().split('\n').includes(want)
+    || boxes.some(b => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]);
+  return { ids, pads, keeps };
 }
 
 async function showSame(id) {
@@ -312,7 +342,7 @@ async function goTo(kind, i) {
   if (!r) return;
   if (S.view === 'sch' && r.sheet !== S.sheet) { S.sheet = r.sheet; await refresh(); }
   painter.view.k = Math.max(painter.view.k, 8);
-  await showName(r.name);
+  await showName(r.name, true);
 }
 
 // ---------- scripts ----------

@@ -1,13 +1,15 @@
 //! An original single-stroke font used on screen and in the factory files.
 //! Each glyph is a list of polylines on a grid 4 wide and 6 tall
 //! (baseline 0; a leading "v" drops a letter 2). Points are digit pairs; a space starts a new stroke.
+//! The shapes are stretched to the room the original gives each letter, so
+//! that lettering takes the same space on a board as it did there.
 
 use crate::geom::{Place, Pt, Rot};
 
 fn glyph(c: char) -> &'static str {
     match c {
         'A' => "0004264440 0242",
-        'B' => "00063645443303 33424130",
+        'B' => "00063645443303 3342413000",
         'C' => "4536160501103041",
         'D' => "00062644422000",
         'E' => "46060040 0333",
@@ -40,7 +42,7 @@ fn glyph(c: char) -> &'static str {
         'f' => "4536261510 0434",
         'g' => "v4536160503123243 4641301001",
         'h' => "0600 0314344340",
-        'i' => "2024 2526 1030",
+        'i' => "2024 2526",
         'j' => "v3631201001 3738",
         'k' => "0600 3401 1230",
         'l' => "16262130",
@@ -123,9 +125,62 @@ fn strokes_of(c: char) -> Vec<Vec<Pt>> {
         .collect()
 }
 
+/// How wide a letter's strokes are, in ninths of their height.
+fn ninths(c: char) -> f64 {
+    match c {
+        '.' | ',' | ':' | ';' | '!' | '\'' | '|' | '`' | 'i' => 0.5,
+        'l' => 1.5,
+        'I' | '1' | '(' | ')' | '[' | ']' | '"' | 'j' => 2.0,
+        'f' | 'r' | 't' | '{' | '}' => 3.0,
+        'C' | 'E' | 'F' | 'J' | 'L' => 4.0,
+        'A' | 'M' | 'm' | 'w' | '@' => 6.0,
+        'W' => 7.0,
+        'A'..='Z' | '0'..='9' | '_' | '&' | '#' | '%' | 'Ω' => 5.0,
+        _ => 4.0,
+    }
+}
+
+/// The room between two letters, and a blank, in shares of the stroke height.
+const GAP: f64 = 2.0 / 9.0;
+const BLANK: f64 = 0.6;
+
+/// A line's letters as strokes from its left end, and the line's width. The
+/// pen's own width lies within both the width and the text height.
+fn set_line(line: &str, size: f64, pen: f64) -> (Vec<Vec<Pt>>, f64) {
+    let pen = pen.clamp(0.0, size / 2.0);
+    let height = size - pen;
+    let (mut out, mut x, mut end) = (vec![], 0.0, 0.0);
+    for c in line.chars() {
+        if c == ' ' {
+            x += BLANK * height;
+            end = x;
+            continue;
+        }
+        let strokes = strokes_of(c);
+        let xs = strokes.iter().flatten().map(|p| p.0);
+        let (lo, hi) = (xs.clone().fold(f64::MAX, f64::min), xs.fold(f64::MIN, f64::max));
+        let wide = ninths(c) / 9.0 * height;
+        for s in &strokes {
+            out.push(
+                s.iter()
+                    .map(|p| {
+                        // A letter that is one upright line stands in the middle.
+                        let across = if hi > lo { (p.0 - lo) / (hi - lo) * wide } else { wide / 2.0 };
+                        (x + pen / 2.0 + across, pen / 2.0 + p.1 / 6.0 * height)
+                    })
+                    .collect(),
+            );
+        }
+        end = x + wide + pen;
+        x = end + GAP * height;
+    }
+    (out, end)
+}
+
 /// World polylines for a block of text. `align` is e.g. "bottom-left";
-/// `distance` is the line spacing in percent of the text size.
-pub fn layout(text: &str, size: f64, align: &str, place: Place, distance: f64) -> Vec<Vec<Pt>> {
+/// `distance` is the line spacing in percent of the text size; `pen` is the
+/// width the strokes are drawn with.
+pub fn layout(text: &str, size: f64, align: &str, place: Place, distance: f64, pen: f64) -> Vec<Vec<Pt>> {
     let mut place = place;
     let (mut v, mut h) = match align {
         "center" => ("center", "center"),
@@ -148,7 +203,6 @@ pub fn layout(text: &str, size: f64, align: &str, place: Place, distance: f64) -
             };
         }
     }
-    let unit = size / 6.0;
     let lines: Vec<&str> = text.split('\n').collect();
     let pitch = size * (1.0 + distance / 100.0);
     let block = size + pitch * (lines.len() as f64 - 1.0);
@@ -159,19 +213,15 @@ pub fn layout(text: &str, size: f64, align: &str, place: Place, distance: f64) -
     };
     let mut out = vec![];
     for (n, line) in lines.iter().enumerate() {
-        let count = line.chars().count() as f64;
-        let width = if count > 0.0 { count * 5.5 * unit - 1.5 * unit } else { 0.0 };
+        let (strokes, width) = set_line(line, size, pen);
         let x0 = match h {
             "right" => -width,
             "center" => -width / 2.0,
             _ => 0.0,
         };
         let y0 = top - size - pitch * n as f64;
-        for (i, c) in line.chars().enumerate() {
-            let cx = x0 + i as f64 * 5.5 * unit;
-            for s in strokes_of(c) {
-                out.push(s.iter().map(|p| place.pt((cx + p.0 * unit, y0 + p.1 * unit))).collect());
-            }
+        for s in strokes {
+            out.push(s.iter().map(|p| place.pt((x0 + p.0, y0 + p.1))).collect());
         }
     }
     out
@@ -180,6 +230,25 @@ pub fn layout(text: &str, size: f64, align: &str, place: Place, distance: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn b_is_closed_along_the_bottom() {
+        let bottom = |s: &Vec<Pt>| s.windows(2).any(|w| w[0].1 == 0.0 && w[1].1 == 0.0 && w[0].0.min(w[1].0) == 0.0);
+        assert!(strokes_of('B').iter().any(bottom));
+    }
+
+    #[test]
+    fn lettering_takes_the_room_the_original_gives_it() {
+        // Ink of "Kurien" 6 mm high with a 1 mm pen: inside the height, and
+        // each letter as wide as its ninths of the stroke height.
+        let strokes = layout("Kurien", 6.0, "bottom-left", Place::default(), 50.0, 1.0);
+        let ys = strokes.iter().flatten().map(|p| p.1);
+        assert!((ys.clone().fold(f64::MAX, f64::min) - 0.5).abs() < 1e-9);
+        assert!((ys.fold(f64::MIN, f64::max) - 5.5).abs() < 1e-9);
+        let right = strokes.iter().flatten().map(|p| p.0).fold(f64::MIN, f64::max);
+        let expected = (5.0 + 4.0 + 3.0 + 0.5 + 4.0 + 4.0) / 9.0 * 5.0 + 5.0 * GAP * 5.0 + 6.0;
+        assert!((right + 0.5 - expected).abs() < 1e-9, "{right}");
+    }
 
     #[test]
     fn every_stroke_is_whole() {
