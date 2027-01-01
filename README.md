@@ -3,13 +3,14 @@
 Schematic and circuit board design for Linux and Windows, with no sign-in. It
 opens and saves EAGLE design files (`.sch`, `.brd`, `.lbr`).
 
-Version 0.3: expect rough edges, and keep a copy of your designs. It is not
+Version 0.4: expect rough edges, and keep a copy of your designs. It is not
 affiliated with or endorsed by Autodesk or SnapMagic. What changed in each
 version is in the [changelog](CHANGELOG.md).
 
 ## What it does
 
-- Schematic and board editors with routing, polygon pours, ratsnest, ERC and DRC
+- Schematic and board editors with routing, polygon pours, ratsnest, ERC and DRC,
+  including live DRC while you work
 - Library editor
 - Comparing schematic and board, with fixes for what differs
 - Design blocks that keep schematic and board layout together
@@ -17,6 +18,9 @@ version is in the [changelog](CHANGELOG.md).
   a zip or through your own `.cam` job
 - 3D view and STEP export, with STEP models for parts
 - Settings for the mouse, the look, new designs, backups and folders
+
+When it starts, Copperline asks GitHub for the number of the latest release, to
+tell you about updates. Nothing else is sent, and Settings can turn it off.
 
 ## Downloads
 

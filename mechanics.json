@@ -857,6 +857,66 @@
       "value": 0.7,
       "unit": "share",
       "estimated": true
+    },
+    {
+      "name": "Board checked again after every change and while routing",
+      "group": "Live DRC",
+      "value": true,
+      "source": "doc/manual_en.pdf, Live Design Rule Check; doc/UPDATE_en.txt"
+    },
+    {
+      "name": "Live DRC on unless turned off",
+      "group": "Live DRC",
+      "value": true,
+      "estimated": true
+    },
+    {
+      "name": "Smallest width of a striped error area",
+      "group": "Live DRC",
+      "value": 16,
+      "unit": "px",
+      "estimated": true
+    },
+    {
+      "name": "Pause after a change before checking again",
+      "group": "Live DRC",
+      "value": 300,
+      "unit": "ms",
+      "estimated": true
+    },
+    {
+      "name": "Ready-made trace widths in the Change menu",
+      "group": "Change",
+      "value": "0, 0.0762, 0.1016, 0.127, 0.1524, 0.2032, 0.254, 0.3048, 0.4064, 0.508, 0.6096, 0.8128, 1.016, 1.27",
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "Step used to find room for a via beside a surface pad",
+      "group": "Change",
+      "value": 0.05,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "Optimize reach: how close or out of line pieces may be",
+      "group": "Optimize",
+      "value": 0.254,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "Longest step between two parallel pieces that is taken out, in reaches",
+      "group": "Optimize",
+      "value": 4,
+      "estimated": true
+    },
+    {
+      "name": "Largest angle for two pieces to count as nearly in line",
+      "group": "Optimize",
+      "value": 5,
+      "unit": "degrees",
+      "estimated": true
     }
   ]
 }

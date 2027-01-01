@@ -101,6 +101,11 @@ impl App {
         app
     }
 
+    /// The board as it is now, to work on apart from the design.
+    pub fn board_copy(&mut self) -> Result<Node, String> {
+        Ok(self.project.doc(View::Brd)?.body().clone())
+    }
+
     /// The settings page's choices, defaults filled in.
     pub fn prefs(&self) -> Value {
         crate::prefs::merge(&self.settings()["prefs"])
@@ -566,7 +571,11 @@ impl App {
                     View::Lib => None,
                 };
                 if let Some(o) = owner {
-                    add("netname", if v == View::Brd { "Signal" } else { "Net" }, o.s("name").into(), "text");
+                    let locked = v == View::Brd && edit::name_from_schematic(self.project.sch.as_ref().map(|d| d.body()), o);
+                    if locked {
+                        extra["namelocked"] = json!(o.s("name"));
+                    }
+                    add("netname", if v == View::Brd { "Signal" } else { "Net" }, o.s("name").into(), if locked { "fixed" } else { "text" });
                     title = format!("{tag} of {}", o.s("name"));
                     let classes = tools::classes(&self.project);
                     if classes.len() > 1 && tag == "wire" {
@@ -878,6 +887,31 @@ impl App {
                 let via = Rules::of(Some(body)).via_diameter(&crate::xml::Node::new("via").withf("drill", f(a, "drill")));
                 Ok(json!({"pts": step.pts.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(), "clear": step.clear, "via": via}))
             }
+            "route_check" => {
+                // The live rule check of a route that is not on the board yet.
+                let body = self.project.doc(View::Brd)?.body();
+                let rules = Rules::of(Some(body));
+                let signal = s(a, "signal");
+                let (width, drill) = (f(a, "width"), f(a, "drill"));
+                let mut new = vec![];
+                let mut wires = vec![];
+                let empty = vec![];
+                for seg in a["segs"].as_array().unwrap_or(&empty) {
+                    let (from, to, layer) = (pt(&seg[0]), pt(&seg[1]), seg[2].as_u64().unwrap_or(1) as u16);
+                    wires.push((from, to, width));
+                    new.push(board::Copper::new(board::Kind::Wire, Shape::capsule(from, to, width), board::layer_bit(layer), signal, format!("trace of {signal}")));
+                }
+                let mut vias = vec![];
+                for at in a["vias"].as_array().unwrap_or(&empty) {
+                    let at = pt(at);
+                    let via = crate::xml::Node::new("via").withf("x", at.0).withf("y", at.1).withf("drill", drill);
+                    vias.push((at, drill));
+                    new.push(board::Copper::new(board::Kind::Via, board::via_shape(&via, &rules), board::ALL_COPPER, signal, format!("via of {signal}")));
+                }
+                let copper = board::copper(body, &rules);
+                let standing = check::standing_signals(&copper);
+                Ok(json!(check::check_new(body, &copper, &standing, signal, &new, &wires, &vias)))
+            }
             "route_anchors" => {
                 // What the pointer can snap to while routing: pads and vias
                 // with their size, and the ends of traces.
@@ -1014,7 +1048,16 @@ impl App {
                 tools::align(&mut self.project, v, sheet, &ids(a), s(a, "how"))?;
                 done()
             }
-            "change" => Ok(json!(tools::change_many(&mut self.project, v, sheet, &ids(a), s(a, "key"), s(a, "value"))?)),
+            "change" => {
+                let drill = a["drill"].as_f64().unwrap_or_else(|| self.pref("viaDrill"));
+                Ok(json!(tools::change_many(&mut self.project, v, sheet, &ids(a), s(a, "key"), s(a, "value"), drill)?))
+            }
+            "relayer" => {
+                let drill = a["drill"].as_f64().filter(|d| *d > 0.0).unwrap_or_else(|| self.pref("viaDrill"));
+                let to = a["to"].as_u64().unwrap_or(0) as u16;
+                let id = a["id"].as_u64().unwrap_or(0);
+                Ok(json!(tools::relayer(&mut self.project, id, to, a["whole"].as_bool().unwrap_or(true), drill)?))
+            }
             "attribute" => {
                 tools::set_attribute(&mut self.project, v, a["id"].as_u64().unwrap_or(0), s(a, "name"), a["value"].as_str())?;
                 done()
@@ -1117,9 +1160,50 @@ impl App {
                     .collect();
                 Ok(json!(pads))
             }
+            "rename_info" => {
+                let id = a["id"].as_u64().unwrap_or(0);
+                let body = self.project.doc(v)?.body();
+                let has = |n: &Node| n.children.iter().any(|c| c.id == id);
+                if v == View::Brd {
+                    let signal = body.list("signals").iter().find(|s| has(s)).ok_or("Pick a trace")?;
+                    let sch = self.project.sch.as_ref().map(|d| d.body());
+                    let name = signal.s("name");
+                    // The sheet to go to, for renaming it there.
+                    let at = sch.and_then(|s| s.list("sheets").iter().position(|x| x.list("nets").iter().any(|n| n.s("name") == name)));
+                    Ok(json!({"name": name, "locked": edit::name_from_schematic(sch, signal), "sheet": at, "pieces": 1, "pins": []}))
+                } else {
+                    let (name, segment) = body
+                        .list("sheets")
+                        .get(sheet)
+                        .into_iter()
+                        .flat_map(|s| s.list("nets"))
+                        .find_map(|n| n.children.iter().find(|s| has(s)).map(|s| (n.s("name"), s)))
+                        .ok_or("Pick a net wire")?;
+                    let pieces: usize = body
+                        .list("sheets")
+                        .iter()
+                        .flat_map(|s| s.list("nets"))
+                        .filter(|n| n.s("name") == name)
+                        .map(|n| n.children.len())
+                        .sum();
+                    let pins: Vec<String> = segment
+                        .children
+                        .iter()
+                        .filter(|c| c.tag == "pinref")
+                        .map(|c| format!("{} {}", c.s("part"), c.s("pin")))
+                        .collect();
+                    Ok(json!({"name": name, "locked": false, "sheet": sheet, "pieces": pieces, "pins": pins}))
+                }
+            }
             "name_of" =>Ok(json!(tools::name_of(self.project.doc(v)?.body(), v == View::Brd, sheet, a["id"].as_u64().unwrap_or(0)))),
             "browse" => Ok(tools::browse(self.project.doc(v)?.body(), v == View::Brd)),
             "optimize" => Ok(json!(tools::optimize(&mut self.project, v, sheet)?)),
+            // The toolbar button: more than the original's OPTIMIZE does.
+            "tidy_lines" => {
+                let ids: Vec<u64> = a["ids"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+                let reach = self.pref("optimizeReach");
+                Ok(json!(crate::optimize::lines(&mut self.project, v, sheet, reach, &ids)?))
+            }
             "fanout" => Ok(json!(tools::fanout(&mut self.project, a["id"].as_u64().unwrap_or(0), f(a, "width").max(0.1), f(a, "drill").max(0.2))?)),
             "meander" => {
                 tools::meander(&mut self.project, a["id"].as_u64().unwrap_or(0), f(a, "length"))?;
@@ -1182,6 +1266,10 @@ impl App {
                 done()
             }
             "ripup" => {
+                // From one picked trace: a piece, the trace, or all joined to it.
+                if let Some(mode) = a["mode"].as_str() {
+                    return Ok(json!(tools::ripup_from(&mut self.project, a["id"].as_u64().unwrap_or(0), mode)?));
+                }
                 // Ripping up a polygon turns it back into an outline.
                 let ids = ids(a);
                 let n = edit::ripup(&mut self.project, &ids)?;
@@ -1305,6 +1393,48 @@ impl App {
                 let left = crate::rats::ratsnest_using(brd.body_mut(), &pours);
                 self.project.filled = filled;
                 Ok(json!(left))
+            }
+            "unpour" => {
+                // Back to outlines, as RIPUP does to a polygon: all of them,
+                // those named, or those of one signal.
+                let (ids, signal) = (ids(a), s(a, "signal"));
+                let named: Vec<u64> = match self.project.doc(View::Brd) {
+                    Ok(brd) if !signal.is_empty() => brd
+                        .body()
+                        .list("signals")
+                        .iter()
+                        .filter(|g| g.s("name").eq_ignore_ascii_case(signal))
+                        .flat_map(|g| g.children.iter().filter(|c| c.tag == "polygon").map(|c| c.id))
+                        .collect(),
+                    _ => ids.clone(),
+                };
+                let all = ids.is_empty() && signal.is_empty();
+                let before = self.project.filled.len();
+                self.project.filled.retain(|id, _| !all && !named.contains(id));
+                Ok(json!(before - self.project.filled.len()))
+            }
+            "drc_fix" => {
+                // The findings that have one right answer: too thin and too small.
+                let (what, id) = (s(a, "fix").to_string(), a["id"].as_u64().unwrap_or(0));
+                self.project.change(|p| {
+                    let body = p.doc_mut(View::Brd)?.body_mut();
+                    let rules = Rules::of(Some(body));
+                    let (tag, key, rule) = match what.as_str() {
+                        "width" => ("wire", "width", "msWidth"),
+                        "drill" => ("via", "drill", "msDrill"),
+                        _ => return Err("That has to be put right by hand.".into()),
+                    };
+                    let found = body
+                        .ensure("signals")
+                        .children
+                        .iter_mut()
+                        .flat_map(|g| &mut g.children)
+                        .find(|c| c.id == id && c.tag == tag)
+                        .ok_or("That object is gone")?;
+                    found.setf(key, rules.len(rule));
+                    Ok(())
+                })?;
+                done()
             }
             "autoroute" => {
                 let opt = crate::route::Options {

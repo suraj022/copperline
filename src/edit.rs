@@ -899,6 +899,51 @@ pub fn ripup(p: &mut Project, ids: &[u64]) -> Result<usize, String> {
     })
 }
 
+/// Whether a signal's name belongs to the schematic: it has traces laid, and a
+/// net there goes by the name. Other signals can be renamed on the board.
+pub fn name_from_schematic(sch: Option<&Node>, signal: &Node) -> bool {
+    let name = signal.s("name");
+    signal.children.iter().any(|c| c.tag == "wire" && (1..=16).contains(&c.i("layer")))
+        && sch.is_some_and(|s| {
+            s.list("sheets").iter().flat_map(|x| x.list("nets")).any(|n| n.s("name") == name)
+                || netlist(s).pads.values().any(|n| n == name)
+        })
+}
+
+/// Gives one segment of a net another name, leaving the rest of the net as it
+/// is. A net already called that gets the segment.
+fn rename_segment(sch: &mut Node, sheet: usize, id: u64, name: &str) -> Result<(), String> {
+    let class = sch
+        .list("sheets")
+        .iter()
+        .flat_map(|s| s.list("nets"))
+        .find(|n| n.s("name") == name)
+        .and_then(|n| n.get("class"))
+        .map(str::to_string);
+    let nets = sheet_mut(sch, sheet)?.child_mut("nets").ok_or("Pick a net wire")?;
+    let (net, segment) = nets
+        .children
+        .iter()
+        .enumerate()
+        .find_map(|(n, net)| net.children.iter().position(|s| s.children.iter().any(|c| c.id == id)).map(|s| (n, s)))
+        .ok_or("Pick a net wire")?;
+    if nets.children[net].s("name") == name {
+        return Ok(());
+    }
+    let class = class.unwrap_or_else(|| nets.children[net].get("class").unwrap_or("0").to_string());
+    let segment = nets.children[net].children.remove(segment);
+    match nets.children.iter_mut().find(|n| n.s("name") == name) {
+        Some(n) => n.children.push(segment),
+        None => {
+            let mut n = Node::new("net").with("name", name).with("class", class);
+            n.children.push(segment);
+            nets.children.push(n);
+        }
+    }
+    nets.children.retain(|n| !n.children.is_empty());
+    Ok(())
+}
+
 pub fn set_property(p: &mut Project, view: View, sheet: usize, id: u64, k: &str, v: &str) -> Result<(), String> {
     if view == View::Lib {
         return libedit::set(p, id, k, v);
@@ -915,6 +960,14 @@ pub fn set_property(p: &mut Project, view: View, sheet: usize, id: u64, k: &str,
     }
     p.change(|p| {
         let Project { sch, brd, .. } = p;
+        if let (View::Brd, "netname", Some(board)) = (view, k, brd.as_ref()) {
+            let held = board.body().list("signals").iter().find(|s| s.find(id).is_some()).filter(|s| {
+                s.s("name") != v.trim() && name_from_schematic(sch.as_ref().map(|d| d.body()), s)
+            });
+            if let Some(s) = held {
+                return Err(format!("{} is routed, so it is renamed in the schematic", s.s("name")));
+            }
+        }
         let doc = match view {
             View::Brd => brd.as_mut(),
             _ => sch.as_mut(),
@@ -1006,6 +1059,15 @@ pub fn set_property(p: &mut Project, view: View, sheet: usize, id: u64, k: &str,
                         back_rename(s.body_mut(), &old, v)?;
                     }
                 }
+            }
+            (_, "netname_piece") => {
+                if v.is_empty() {
+                    return Err("A net needs a name".into());
+                }
+                if view != View::Sch {
+                    return Err("One piece of a net is renamed in the schematic".into());
+                }
+                rename_segment(body, sheet, id, v)?;
             }
             (_, "class") => {
                 let list = if view == View::Sch { sheet_mut(body, sheet)?.list("nets") } else { body.list("signals") };

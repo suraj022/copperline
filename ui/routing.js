@@ -151,7 +151,7 @@ function startRoute(hit) {
   }
   pickedSizes = {};
   S.route = { signal: hit.signal, start: hit.at, last: hit.at, layer: hit.layer, segs: [], vias: [], undo: [], classed, classKey };
-  message(`Routing ${hit.signal} · Enter completes · Backspace steps back · Space changes layer · Esc cancels`);
+  message(`Routing ${hit.signal} · Enter completes · Backspace steps back · Space changes layer · Esc stops and keeps what is laid`);
   renderOptions();
   draw();
   findAirwire(S.route);
@@ -267,6 +267,26 @@ async function previewRoute() {
   }
 }
 
+// Live DRC while routing: what is laid and what follows the pointer, against
+// the rules. Asked again whenever either changes, one question at a time.
+async function checkRoute() {
+  const r = S.route;
+  if (!r || r.checking || !S.prefs.liveDrc) return;
+  const pts = r.path?.pts || [];
+  const segs = r.segs.concat(pts.slice(1).map((b, i) => [pts[i], b, r.layer]));
+  const vias = r.pending && pts.length ? r.vias.concat([pts[pts.length - 1]]) : r.vias;
+  const q = { signal: r.signal, width: S.opts.width, drill: S.opts.drill, segs, vias };
+  const key = JSON.stringify(q);
+  if (r.errorsKey === key) return;
+  r.checking = true;
+  const found = await call('route_check', q).catch(() => null);
+  r.checking = false;
+  r.errorsKey = key;
+  if (S.route !== r || !found) return;
+  r.errors = found;
+  draw();
+}
+
 // Lays the route on to a point; false when there is no clear way there.
 async function routeTo(point) {
   const r = S.route;
@@ -314,7 +334,7 @@ async function finishRoute() {
   const width = S.opts.width, drill = S.opts.drill;
   const r = endRoute();
   message('');
-  if (r && r.segs.length) await act('route', { signal: r.signal, segs: r.segs, vias: r.vias, width, drill, loop: S.opts.loops === 'yes' });
+  if (r && (r.segs.length || r.vias.length)) await act('route', { signal: r.signal, segs: r.segs, vias: r.vias, width, drill, loop: S.opts.loops === 'yes' });
   else draw();
 }
 
@@ -392,7 +412,7 @@ async function placeVia(point) {
   r.layer = to;
   r.pending = null;
   if (arrived) return finishRoute();
-  message(`Routing ${r.signal} · Enter completes · Backspace steps back · Space changes layer · Esc cancels`);
+  message(`Routing ${r.signal} · Enter completes · Backspace steps back · Space changes layer · Esc stops and keeps what is laid`);
   draw();
   previewRoute();
 }
@@ -445,5 +465,7 @@ function paintRoute(ctx, p) {
   if (r.path) line(r.path.pts, r.path.clear ? p.color(r.layer) : '#ff3b30');
   ctx.globalAlpha = 1;
   for (const v of r.vias) paintVia(ctx, p, v, r.viaSize);
+  if (r.errors && S.prefs.liveDrc) hatchPlaces(ctx, p, r.errors);
   if (r.pending) paintPendingVia(ctx, p, r);
+  checkRoute();
 }

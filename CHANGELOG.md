@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.0
+
+### New
+
+**Checking**
+- Live DRC: the board is checked after every change and while routing, and errors are striped where they are.
+- Click an error on the board to see what is wrong and what to do, approve it or fix it. Approve or disapprove one or all at once.
+- Thin traces, small via drills, airwires and traces at fault have a one-click fix.
+
+**Editing and routing**
+- A "Change" button: pick a setting and value, then click whatever should have it (also `CHANGE` in the command line).
+- A button that moves a trace between pads or vias to another layer, adding and removing vias to keep it connected.
+- An "Optimize" button that joins up traces and nets: pieces in one line, overlaps, small gaps, little steps and kinks. Drawings are left as they are.
+- The rip up button offers one trace, connected copper or everything.
+- An "Un-pour" button shows copper areas as outlines again (also `RIPUP @`).
+
+**Updates**
+- The title bar shows the version, and says when a newer one is out. It asks GitHub for the number of the latest release; Settings can turn that off. Versions before this one do not check.
+
+### Changed
+
+- Renaming a net in the schematic asks whether to rename only the piece picked or all of it.
+- A routed trace is renamed in the schematic, not on the board.
+- Pressing Esc while routing, or picking another tool, keeps the traces already laid.
+- The board check is faster and no longer holds up the drawing.
+
+### Fixed
+
+- Your own keyboard shortcuts stopped working after a click on the drawing.
+
 ## 0.3.0
 
 ### New

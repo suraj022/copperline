@@ -23,5 +23,25 @@ $('#titlebar').addEventListener('mousedown', e => {
   else appWindow.startDragging();
 });
 
+// The version, left of the settings button, marked when a newer one is out.
+const release = { current: '', latest: '', newer: false };
+
+function showVersion() {
+  const b = $('#version');
+  b.textContent = release.newer ? `v${release.current} · Update to ${release.latest}` : `v${release.current}`;
+  b.classList.toggle('update', release.newer);
+  b.title = release.newer ? `Version ${release.latest} is out. Click to open the download page.` : `You have version ${release.current}. Click to check for a newer one.`;
+}
+
+// `asked` is a click on the version: only then is the answer spoken.
+async function checkForUpdate(asked) {
+  try { Object.assign(release, await invoke('latest_release')); }
+  catch (e) { if (asked) toast(String(e), true); return; }
+  showVersion();
+  if (asked && !release.newer) toast('You have the latest version.');
+}
+
+$('#version').addEventListener('click', () => (release.newer ? invoke('open_releases').catch(e => toast(String(e), true)) : checkForUpdate(true)));
+
 window.addEventListener('resize', showMaximized);
 showMaximized();

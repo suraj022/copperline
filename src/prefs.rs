@@ -12,9 +12,11 @@ pub fn defaults() -> Value {
         "boardBackground": "theme", "schematicBackground": "theme",
         "gridShow": true, "gridStyle": "lines", "gridSpacing": 9.0, "cursor": "small",
         // Editing and routing.
-        "reach": 7.0, "snapLength": 0.508, "snapPads": true,
+        "reach": 7.0, "optimizeReach": 0.254, "snapLength": 0.508, "snapPads": true,
         "moveMode": "keep", "obstacles": "walk", "loops": "yes",
         "routeBend": 1, "wireBend": 0, "bends": [0, 1, 4, 2, 3],
+        "liveDrc": true,
+        "checkUpdates": true,
         // New designs.
         "schGrid": SCH_GRID, "brdGrid": BRD_GRID, "boardWidth": BOARD_SIZE, "boardHeight": BOARD_SIZE,
         "trackWidth": TRACK_WIDTH, "viaDrill": VIA_DRILL,
@@ -32,13 +34,14 @@ fn accept(key: &str, v: &Value) -> Option<Value> {
     match key {
         "wheelStep" => within(0.0, 60.0),
         "pinchSpeed" => within(0.5, 5.0),
-        "wheelReverse" | "gridShow" | "snapPads" => v.as_bool().map(|b| json!(b)),
+        "wheelReverse" | "gridShow" | "snapPads" | "liveDrc" | "checkUpdates" => v.as_bool().map(|b| json!(b)),
         "boardBackground" | "schematicBackground" => one_of(&["theme", "dark", "light"]),
         "gridStyle" => one_of(&["lines", "dots"]),
         "gridSpacing" => within(4.0, 40.0),
         "cursor" => one_of(&["small", "large"]),
         "reach" => within(3.0, 30.0),
         "snapLength" => within(0.0, 5.0),
+        "optimizeReach" => within(0.0, 2.0),
         "moveMode" => one_of(&["keep", "free", "off"]),
         "obstacles" => one_of(&["walk", "ignore"]),
         "loops" => one_of(&["yes", "no"]),

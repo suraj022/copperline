@@ -1732,3 +1732,159 @@ fn lettering_chosen_with_its_part_moves_once() {
         }
     }
 }
+
+#[test]
+fn a_trace_changes_layer_and_stays_connected() {
+    let mut a = app("relayer");
+    a.call("new", &Value::Null).unwrap();
+    a.project.sch = None;
+    for x in [20.0, 40.0] {
+        a.call("add_part", &json!({"view": "brd", "lib": library::BUILTIN, "deviceset": "R", "device": "-0805", "x": x, "y": 20})).unwrap();
+    }
+    run(&mut a, "brd", "SIGNAL GND (20.95 20) (39.05 20); LAYER 1; ROUTE 'GND' (20.95 20) (30 25) (39.05 20)");
+    // Pieces on top and on the bottom, vias, the longest piece on a layer, airwires.
+    let copper = |a: &App| {
+        let brd = a.project.brd.as_ref().unwrap().body();
+        let signal = brd.list("signals")[0].clone();
+        let wires: Vec<_> = signal.children.iter().filter(|c| c.tag == "wire" && c.i("layer") <= 16).collect();
+        let on = |l| wires.iter().filter(|c| c.i("layer") == l).count();
+        let length = |w: &crate::xml::Node| crate::geom::dist(ends(w).0, ends(w).1);
+        let longest = |l| wires.iter().filter(|c| c.i("layer") == l).max_by(|x, y| length(x).total_cmp(&length(y))).map_or(0, |c| c.id);
+        let vias: Vec<(f64, f64)> = signal.children.iter().filter(|c| c.tag == "via").map(|c| (c.f("x"), c.f("y"))).collect();
+        let airwires = signal.children.iter().filter(|c| c.tag == "wire" && c.i("layer") == 19).count();
+        (on(1), on(16), vias, [longest(1), longest(16)], airwires)
+    };
+    let (top, bottom, vias, longest, _) = copper(&a);
+    assert!(top >= 2 && bottom == 0 && vias.is_empty());
+
+    // The run goes underneath; a short piece stays at each surface pad, so
+    // that neither via sits on a pad.
+    let done = a.call("relayer", &json!({"id": longest[0], "to": 0})).unwrap();
+    let (stubs, bottom, vias, longest, airwires) = copper(&a);
+    assert_eq!((stubs, vias.len(), airwires, done["on_pad"].as_u64()), (2, 2, 0, Some(0)));
+    assert!(bottom >= 2);
+    for via in &vias {
+        assert!((via.0 - 20.95).abs() > 0.5 && (via.0 - 39.05).abs() > 0.5, "{via:?}");
+    }
+
+    // Back on top, the vias have nothing left to join.
+    a.call("relayer", &json!({"id": longest[1], "to": 1})).unwrap();
+    let (_, bottom, vias, longest, airwires) = copper(&a);
+    assert_eq!((bottom, vias.len(), airwires), (0, 0, 0));
+
+    // One piece by itself, as CHANGE LAYER does.
+    a.call("change", &json!({"view": "brd", "ids": [longest[0]], "key": "layer", "value": "16"})).unwrap();
+    let (_, bottom, vias, longest, airwires) = copper(&a);
+    assert_eq!((bottom, vias.len(), airwires), (1, 2, 0));
+    assert!(a.call("change", &json!({"view": "brd", "ids": [longest[1]], "key": "layer", "value": "21"})).is_err());
+}
+
+#[test]
+fn renaming_one_piece_of_a_net_and_routed_traces() {
+    let mut a = lamp("rename-piece");
+    // The same name on a second piece, as stubs with labels have it.
+    let pieces = |a: &App, name: &str| {
+        let sch = a.project.sch.as_ref().unwrap().body();
+        sch.list("sheets")[0].list("nets").iter().find(|n| n.s("name") == name).map_or(0, |n| n.children.len())
+    };
+    let pick = |a: &App, name: &str, k: usize| {
+        let sch = a.project.sch.as_ref().unwrap().body();
+        let net = sch.list("sheets")[0].list("nets").iter().find(|n| n.s("name") == name).unwrap();
+        net.children[k].children.iter().find(|c| c.tag == "wire").unwrap().id
+    };
+    run(&mut a, "sch", "NET 'N$1' (101.6 101.6) (106.68 101.6)");
+    assert_eq!(pieces(&a, "N$1"), 2);
+    let id = pick(&a, "N$1", 0);
+    let info = a.call("rename_info", &json!({"view": "sch", "id": id})).unwrap();
+    assert_eq!((info["pieces"].as_u64(), info["locked"].as_bool()), (Some(2), Some(false)));
+    assert!(!info["pins"].as_array().unwrap().is_empty());
+    a.call("set", &json!({"view": "sch", "id": id, "key": "netname_piece", "value": "PART"})).unwrap();
+    assert_eq!((pieces(&a, "PART"), pieces(&a, "N$1")), (1, 1));
+    assert_eq!(fb_list(&mut a), Vec::<Value>::new(), "the board follows");
+
+    // Routed on the board, its name is the schematic's to change.
+    let signal = |a: &App| a.project.brd.as_ref().unwrap().body().named("signals", "PART").unwrap().clone();
+    let air = signal(&a).children.iter().find(|c| c.tag == "wire").unwrap().id;
+    let info = a.call("rename_info", &json!({"view": "brd", "id": air})).unwrap();
+    assert_eq!(info["locked"].as_bool(), Some(false), "an airwire is not a route");
+    a.call("route", &json!({"signal": "PART", "segs": [[[0.0, 0.0], [2.54, 0.0], 1]], "vias": [], "width": 0.2, "drill": 0.3})).unwrap();
+    let trace = signal(&a).children.iter().find(|c| c.tag == "wire" && c.i("layer") == 1).unwrap().id;
+    let info = a.call("info", &json!({"view": "brd", "id": trace})).unwrap();
+    assert_eq!(info["namelocked"].as_str(), Some("PART"));
+    assert!(a.call("set", &json!({"view": "brd", "id": trace, "key": "netname", "value": "NO"})).is_err());
+    assert_eq!(pieces(&a, "PART"), 1);
+}
+
+#[test]
+fn optimize_makes_one_line_of_nearly_one() {
+    let mut a = lamp("optimize");
+    let traces = |a: &App| {
+        let s = a.project.brd.as_ref().unwrap().body().named("signals", "N$1").unwrap().clone();
+        let mut out: Vec<((f64, f64), (f64, f64))> = s.children.iter().filter(|c| c.tag == "wire" && c.i("layer") == 1).map(crate::model::ends).collect();
+        out.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        out
+    };
+    // Far from the parts: two pieces in line with a third a hair to one side,
+    // a piece drawn twice, and a gap before the last.
+    let segs: Vec<Value> = [
+        ((60.0, 60.0), (62.0, 60.0)),
+        ((62.0, 60.0), (65.0, 60.0)),
+        ((65.0, 60.0), (65.1, 60.1)),
+        ((65.1, 60.1), (70.0, 60.1)),
+        ((66.0, 60.1), (68.0, 60.1)),
+        ((70.1, 60.1), (72.0, 60.1)),
+    ]
+    .iter()
+    .map(|(p, q)| json!([[p.0, p.1], [q.0, q.1], 1]))
+    .collect();
+    a.call("route", &json!({"signal": "N$1", "segs": segs, "vias": [], "width": 0.2, "drill": 0.3})).unwrap();
+    let done = a.call("tidy_lines", &json!({"view": "brd", "ids": []})).unwrap();
+    let after = traces(&a);
+    assert_eq!(after.len(), 1, "{after:?} {done}");
+    let (p, q) = after[0];
+    assert!((p.1 - q.1).abs() < 1e-6, "still level: {after:?}");
+    assert!((p.0 - q.0).abs() > 11.8, "{after:?}");
+    // Drawings are not electrical: two silkscreen pieces in line stay two.
+    a.call("wires", &json!({"view": "brd", "kind": "draw", "layer": 21, "width": 0.2, "pts": [[60.0, 90.0], [65.0, 90.0], [70.0, 90.0]]})).unwrap();
+    let drawings = |a: &App| a.project.brd.as_ref().unwrap().body().list("plain").iter().filter(|c| c.tag == "wire" && c.i("layer") == 21).count();
+    let before = drawings(&a);
+    a.call("tidy_lines", &json!({"view": "brd", "ids": []})).unwrap();
+    assert_eq!((before, drawings(&a)), (2, 2));
+    // A real corner stays.
+    a.call("route", &json!({"signal": "N$1", "segs": [[[60.0, 80.0], [65.0, 80.0], 1], [[65.0, 80.0], [65.0, 85.0], 1]], "vias": [], "width": 0.2, "drill": 0.3})).unwrap();
+    let done = a.call("tidy_lines", &json!({"view": "brd", "ids": []})).unwrap();
+    assert_eq!(traces(&a).len(), 3, "{done}");
+}
+
+#[test]
+fn ripping_up_one_trace_connected_copper_or_a_piece() {
+    let mut a = lamp("ripup-modes");
+    // Two pieces on top to a via, on underneath, and a second branch elsewhere.
+    let segs = json!([
+        [[40.0, 60.0], [45.0, 60.0], 1],
+        [[45.0, 60.0], [45.0, 65.0], 1],
+        [[45.0, 65.0], [50.0, 65.0], 16],
+        [[70.0, 70.0], [75.0, 70.0], 1]
+    ]);
+    a.call("route", &json!({"signal": "N$1", "segs": segs, "vias": [[45.0, 65.0]], "width": 0.2, "drill": 0.3})).unwrap();
+    let routed = |a: &App| {
+        let s = a.project.brd.as_ref().unwrap().body().named("signals", "N$1").unwrap().clone();
+        let wires = s.children.iter().filter(|c| c.tag == "wire" && c.i("layer") <= 16).count();
+        (wires, s.children.iter().filter(|c| c.tag == "via").count())
+    };
+    let first = |a: &App| {
+        let s = a.project.brd.as_ref().unwrap().body().named("signals", "N$1").unwrap().clone();
+        s.children.iter().find(|c| c.tag == "wire" && c.i("layer") == 1 && (c.f("x1") == 40.0 || c.f("x2") == 40.0)).unwrap().id
+    };
+    assert_eq!(routed(&a), (4, 1));
+    let take = |a: &mut App, mode: &str| {
+        let id = first(a);
+        a.call("ripup", &json!({"view": "brd", "id": id, "mode": mode})).unwrap();
+        let left = routed(a);
+        a.call("undo", &json!({"view": "brd"})).unwrap();
+        left
+    };
+    assert_eq!(take(&mut a, "piece"), (3, 1), "one straight piece");
+    assert_eq!(take(&mut a, "trace"), (2, 1), "up to the via, which the other side still uses");
+    assert_eq!(take(&mut a, "connected"), (1, 0), "through the via; the other branch stays");
+}

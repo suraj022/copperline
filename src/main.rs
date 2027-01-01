@@ -20,6 +20,7 @@ mod libedit;
 mod library;
 mod model;
 mod nets;
+mod optimize;
 mod pour;
 mod prefs;
 mod print;
@@ -33,6 +34,7 @@ mod step;
 mod tests;
 mod three;
 mod tools;
+mod update;
 mod xml;
 
 use serde_json::{json, Value};
@@ -61,6 +63,13 @@ struct Shot {
 #[tauri::command(async)]
 fn call(state: State<Shared>, cmd: String, args: Value) -> Result<Value, String> {
     let mut app = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    // The board check takes a while and runs after every change: it works on a
+    // copy, so that the drawing stays usable meanwhile.
+    if cmd == "drc" {
+        let board = app.board_copy()?;
+        drop(app);
+        return Ok(json!(check::approvals(&board, check::drc(&board))));
+    }
     app.call(&cmd, &args)
 }
 
@@ -72,7 +81,7 @@ fn startup(launch: State<Launch>) -> Value {
     } else {
         None
     };
-    json!({"screenshot": launch.screenshot.is_some(), "open": launch.open, "view": launch.view, "script": script})
+    json!({"screenshot": launch.screenshot.is_some(), "open": launch.open, "view": launch.view, "script": script, "version": update::VERSION})
 }
 
 #[tauri::command]
@@ -102,6 +111,27 @@ fn pick_path(app: AppHandle, kind: String, name: String) -> Option<String> {
         _ => None,
     };
     picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into())
+}
+
+/// Opens a web address in the person's own browser.
+fn open_in_browser(address: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let opener = "xdg-open";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(target_os = "windows")]
+    let opener = "explorer";
+    std::process::Command::new(opener).arg(address).spawn().map(|_| ()).map_err(|e| format!("Could not open your browser: {e}"))
+}
+
+#[tauri::command(async)]
+fn latest_release() -> Result<Value, String> {
+    update::check()
+}
+
+#[tauri::command(async)]
+fn open_releases() -> Result<(), String> {
+    open_in_browser(update::PAGE)
 }
 
 const SIGNIN: &str = "autodesk";
@@ -377,13 +407,7 @@ fn snapeda_open(app: AppHandle, state: State<Shared>, part: String, words: Strin
         address = stand_in;
     }
     if browser {
-        #[cfg(target_os = "linux")]
-        let opener = "xdg-open";
-        #[cfg(target_os = "macos")]
-        let opener = "open";
-        #[cfg(target_os = "windows")]
-        let opener = "explorer";
-        return std::process::Command::new(opener).arg(&address).spawn().map(|_| ()).map_err(|e| format!("Could not open your browser: {e}"));
+        return open_in_browser(&address);
     }
     let (footprint, data) = {
         let design = state.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -583,7 +607,7 @@ fn main() {
         .manage(launch)
         .manage(shot)
         .manage(SnapTarget::default())
-        .invoke_handler(tauri::generate_handler![call, startup, log, pick_path, write_image, quit, screenshot_ready, autodesk_signin, autodesk_signed_in, autodesk_signout, autodesk_fetch, library_search, library_use, snapeda_open])
+        .invoke_handler(tauri::generate_handler![call, startup, log, pick_path, write_image, quit, screenshot_ready, autodesk_signin, autodesk_signed_in, autodesk_signout, autodesk_fetch, library_search, library_use, snapeda_open, latest_release, open_releases])
         .on_window_event(|window, event| {
             // The sign-in window closes like any window, and never keeps the
             // program running once the design window has gone.

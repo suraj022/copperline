@@ -27,7 +27,11 @@ pub fn call(app: &mut App, cmd: &str, a: &Value, v: View, sheet: usize) -> Resul
     let done = || Ok(Value::Null);
     match cmd {
         "approve" => {
-            approve(&mut app.project, v, text(a, "hash"), a["on"].as_bool().unwrap_or(true))?;
+            let on = a["on"].as_bool().unwrap_or(true);
+            let many = a["hashes"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            for hash in many.chain(a["hash"].as_str()) {
+                approve(&mut app.project, v, hash, on)?;
+            }
             done()
         }
         "description" => {

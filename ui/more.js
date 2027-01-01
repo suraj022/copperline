@@ -49,6 +49,7 @@ async function contextMenu(e) {
   } else if (info?.tag === 'polygon') {
     if (nearCorner(info, mouse)) items.push(['Delete this corner', () => deleteCorner(info.id, mouse)]);
     else items.push(['Add a corner here', () => addCorner(info.id, mouse, at)]);
+    if (painter.pours?.some(pr => pr.o === info.id)) items.push(['Un-pour this area', () => act('unpour', { ids: [info.id] })]);
   } else if (info?.tag === 'wire') {
     items.push(['Add a corner here', () => act('split', { id: info.id, x: at[0], y: at[1] })]);
     items.push(['Cut this corner', () => act('miter', { x: mouse[0], y: mouse[1], size: S.opts.miter, round: S.opts.round })]);
@@ -532,10 +533,6 @@ Object.assign(actions, {
       items.push(['Update parts from libraries', async () => {
         const r = await act('update_libs');
         if (r) toast(r.changed ? `Updated ${r.changed} library entries.` : `Nothing to update (${r.found} of ${r.used} libraries found).`);
-      }]);
-      items.push(['Join straight wire pieces', async () => {
-        const n = await act('optimize');
-        if (n !== null) toast(n === true || !n ? 'Nothing to join.' : `Joined ${n} pieces.`);
       }]);
     }
     showMenu(r.right - 240, r.bottom + 6, extraMore(items));

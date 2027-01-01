@@ -8,8 +8,8 @@ const SETTING_PAGES = [['mouse', 'Mouse and touchpad'], ['look', 'Appearance'], 
 // What “Restore defaults” puts back on each page.
 const SETTING_KEYS = {
   mouse: ['wheelStep', 'wheelReverse', 'pinchSpeed'],
-  look: ['boardBackground', 'schematicBackground', 'gridShow', 'gridStyle', 'gridSpacing', 'cursor'],
-  edit: ['reach', 'snapPads', 'snapLength', 'moveMode', 'obstacles', 'loops', 'routeBend', 'wireBend', 'bends'],
+  look: ['boardBackground', 'schematicBackground', 'gridShow', 'gridStyle', 'gridSpacing', 'cursor', 'checkUpdates'],
+  edit: ['reach', 'snapPads', 'snapLength', 'optimizeReach', 'moveMode', 'obstacles', 'loops', 'routeBend', 'wireBend', 'bends', 'liveDrc'],
   new: ['schGrid', 'brdGrid', 'boardWidth', 'boardHeight', 'trackWidth', 'viaDrill'],
   backup: ['backups', 'autoSave'],
   folders: [],
@@ -85,11 +85,14 @@ const SETTING_HTML = {
     + row('Grid', tick('gridShow', 'Show the grid') + pick('gridStyle', [['lines', 'Lines'], ['dots', 'Dots']]))
     + row('Closest grid on screen', slider('gridSpacing'), 'When grid lines would be closer than this, every other one is left out.')
     + row('Pointer', pick('cursor', [['small', 'Small cross'], ['large', 'Cross over the whole drawing']]))
-    + row('Pad and track names', `<label class="tick"><input type="checkbox" data-own="names" ${painter.showNames ? 'checked' : ''}> Show them on the board</label>`),
+    + row('Pad and track names', `<label class="tick"><input type="checkbox" data-own="names" ${painter.showNames ? 'checked' : ''}> Show them on the board</label>`)
+    + row('Updates', tick('checkUpdates', 'Look for a newer version at start'), 'Asks GitHub for the number of the latest release. Nothing about you or your designs is sent.'),
 
   edit: () => row('Click reach', slider('reach'), 'How near the pointer must be to pick something.')
     + row('Snap when routing', tick('snapPads', 'Take hold of pads, vias and trace ends'), 'Holding Alt lets go for the moment.')
     + row('Snap distance', amount('snapLength', 'Snap distance'), 'How far off a signal a route may be started.')
+    + row('Optimize reach', amount('optimizeReach', 'Optimize reach'), 'The Optimize button makes one of trace or net pieces this close together or out of line. 0 joins only what is already straight.')
+    + row('Live DRC', tick('liveDrc', 'Check the board after every change and while routing'), 'Errors are hatched on the board as they appear.')
     + row('Dragging traces', pick('moveMode', [['keep', 'Keep angles'], ['free', 'Stretch freely'], ['off', 'Disconnect']]))
     + row('Obstacles when routing', pick('obstacles', [['walk', 'Walk around'], ['ignore', 'Ignore']]))
     + row('Remove old trace', pick('loops', [['yes', 'Yes'], ['no', 'No']]), 'When a new route replaces an old one.')

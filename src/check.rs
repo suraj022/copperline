@@ -22,6 +22,16 @@ pub struct Issue {
     /// Names this finding, so it can be accepted and stay accepted.
     pub hash: String,
     pub approved: bool,
+    /// The place to hatch: a line (or one point) and how far round it, in mm.
+    pub line: Vec<Pt>,
+    pub r: f64,
+    /// The objects concerned, traces first.
+    pub obj: Vec<u64>,
+    /// What can be put right in one step: "width", "drill", "route", "ripup"
+    /// or none.
+    pub fix: &'static str,
+    /// What more there is to say: the measured distance, the layer.
+    pub detail: String,
 }
 
 fn issue(out: &mut Vec<Issue>, severity: &'static str, kind: &str, message: String, at: Pt, sheet: usize) {
@@ -33,16 +43,185 @@ impl Issue {
         let text = format!("{kind}|{message}|{sheet}|{:.2}|{:.2}", at.0, at.1);
         // FNV-1a: the same finding gets the same name every run.
         let hash = text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-        Issue { severity, kind: kind.into(), message, x: at.0, y: at.1, to: None, sheet, hash: format!("{hash:016x}"), approved: false }
+        Issue { severity, kind: kind.into(), message, x: at.0, y: at.1, to: None, sheet, hash: format!("{hash:016x}"), approved: false, line: vec![], r: 0.0, obj: vec![], fix: "", detail: String::new() }
     }
 }
 
 /// A finding shown at the exact spot. It is still named by `at`, so that what
 /// was accepted before stays accepted.
-fn pointed(out: &mut Vec<Issue>, kind: &str, message: String, at: Pt, spot: Pt) {
+fn pointed<'a>(out: &'a mut Vec<Issue>, kind: &str, message: String, at: Pt, spot: Pt) -> &'a mut Issue {
     let mut found = Issue::new("error", kind, message, at, 0);
     (found.x, found.y) = spot;
+    found.line = vec![spot];
     out.push(found);
+    out.last_mut().expect("just pushed")
+}
+
+fn md(v: f64) -> String {
+    format!("{:.3} mm", v)
+}
+
+/// The copper layers in a set, in words.
+fn layers_of(bits: u32) -> String {
+    let names: Vec<String> = (1..=16)
+        .filter(|l| bits & board::layer_bit(*l) != 0)
+        .map(|l| match l {
+            1 => "Top".into(),
+            16 => "Bottom".into(),
+            _ => format!("layer {l}"),
+        })
+        .collect();
+    if names.len() > 2 { "all layers".into() } else { names.join(" and ") }
+}
+
+/// The finding when two pieces of copper of different signals are closer than
+/// the rules ask.
+fn too_close(out: &mut Vec<Issue>, rules: &Rules, classes: &board::Clearances, a: &Copper, of_a: Option<&str>, b: &Copper, of_b: Option<&str>) -> bool {
+    let need = required(rules, a, b).max(classes.between(of_a, of_b));
+    let gap = a.shape.gap(&b.shape);
+    if gap >= need - 1e-4 {
+        return false;
+    }
+    let (kind, msg) = if gap <= 0.0 {
+        ("Overlap", format!("{} overlaps {}", a.label, b.label))
+    } else {
+        ("Clearance", format!("{} is {} from {} (needs {})", a.label, md(gap), b.label, md(need)))
+    };
+    let at = centre(if a.kind == Kind::Wire { &b.shape } else { &a.shape });
+    let found = pointed(out, kind, msg, at, a.shape.spot(&b.shape));
+    // The more the limit is missed by, the larger the hatched place.
+    found.r = if gap <= 0.0 { need.max(0.2) } else { (need - gap / 2.0).max(0.1) };
+    found.obj = vec![a.obj, b.obj];
+    if a.kind != Kind::Wire {
+        found.obj.reverse();
+    }
+    // A trace at fault can be taken up and laid again.
+    if a.kind == Kind::Wire || b.kind == Kind::Wire {
+        found.fix = "ripup";
+    }
+    found.detail = format!("On {}", layers_of(a.layers & b.layers));
+    true
+}
+
+fn apart(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64), by: f64) -> bool {
+    a.0 > b.2 + by || b.0 > a.2 + by || a.1 > b.3 + by || b.1 > a.3 + by
+}
+
+fn widest_clearance(brd: &Node, rules: &Rules) -> f64 {
+    ["mdWireWire", "mdWirePad", "mdWireVia", "mdPadPad", "mdPadVia", "mdViaVia", "mdSmdPad", "mdSmdVia", "mdSmdSmd"]
+        .iter()
+        .fold(board::widest_class_clearance(brd), |m, k| m.max(rules.len(k)))
+}
+
+/// Copper too near the board's edge, or inside an area that forbids it.
+fn out_of_bounds(out: &mut Vec<Issue>, brd: &Node, rules: &Rules, copper: &[Copper]) {
+    let edge = rules.len("mdCopperDimension");
+    let outline: Vec<Shape> = brd
+        .list("plain")
+        .iter()
+        .filter(|w| w.tag == "wire" && w.i("layer") == 20)
+        .flat_map(|w| {
+            let (a, b) = ends(w);
+            arc_points(a, b, w.f("curve")).windows(2).map(|s| Shape::capsule(s[0], s[1], 0.0)).collect::<Vec<_>>()
+        })
+        .collect();
+    let boxes: Vec<_> = outline.iter().map(Shape::bbox).collect();
+    let mut near_edge = HashSet::new();
+    for c in copper {
+        let b = c.shape.bbox();
+        for (o, ob) in outline.iter().zip(&boxes) {
+            let gap = if apart(b, *ob, edge) { edge } else { c.shape.gap(o) };
+            if gap < edge - 1e-4 && near_edge.insert(c.obj) {
+                let found = pointed(out, "Dimension", format!("{} is too close to the board edge", c.label), centre(&c.shape), c.shape.spot(o));
+                found.r = (edge / 2.0).max(0.2);
+                found.obj = vec![c.obj];
+                found.fix = if c.kind == Kind::Wire { "ripup" } else { "" };
+                found.detail = format!("{} from the edge (needs {}), on {}", md(gap), md(edge), layers_of(c.layers));
+            }
+        }
+    }
+    // Areas where copper or vias are forbidden.
+    for r in brd.list("plain") {
+        let layer = r.i("layer");
+        if !(41..=43).contains(&layer) {
+            continue;
+        }
+        let area = match r.tag.as_str() {
+            "rectangle" => Shape {
+                pts: vec![(r.f("x1"), r.f("y1")), (r.f("x2"), r.f("y1")), (r.f("x2"), r.f("y2")), (r.f("x1"), r.f("y2"))],
+                r: 0.0,
+            },
+            "polygon" => Shape { pts: board::outline(r, &Place::default()), r: 0.0 },
+            "circle" => Shape::disc((r.f("x"), r.f("y")), 2.0 * r.f("radius") + r.f("width")),
+            _ => continue,
+        };
+        let within = area.bbox();
+        for c in copper {
+            let hit = match layer {
+                41 => c.kind == Kind::Wire && c.layers & 1 != 0,
+                42 => c.kind == Kind::Wire && c.layers & 0x8000 != 0,
+                _ => c.kind == Kind::Via,
+            };
+            if hit && !apart(c.shape.bbox(), within, 0.0) && c.shape.gap(&area) <= 0.0 {
+                let found = pointed(out, "Restrict", format!("{} is inside a restricted area", c.label), centre(&c.shape), c.shape.spot(&area));
+                found.r = 0.3;
+                found.obj = vec![c.obj];
+                found.fix = if c.kind == Kind::Wire { "ripup" } else { "" };
+                found.detail = format!("On {}", layers_of(c.layers));
+            }
+        }
+    }
+}
+
+/// A trace thinner than the rules allow, hatched along its whole length.
+fn thin(out: &mut Vec<Issue>, signal: &str, line: Vec<Pt>, width: f64, min: f64, obj: u64) {
+    if width >= min - 1e-4 || line.len() < 2 {
+        return;
+    }
+    let msg = format!("Trace of {signal} is {} wide (minimum {})", md(width), md(min));
+    let half = (line.len() - 1) / 2;
+    let middle = ((line[half].0 + line[line.len() - 1 - half].0) / 2.0, (line[half].1 + line[line.len() - 1 - half].1) / 2.0);
+    let found = pointed(out, "Width", msg, line[0], middle);
+    found.r = min / 2.0;
+    found.line = line;
+    found.obj = vec![obj];
+    found.fix = "width";
+}
+
+/// The rules as they bear on copper that is being laid and is not yet part of
+/// the board: width, drill, clearance to other signals, the edge and forbidden
+/// areas. `copper` and `standing` are the board's as it is.
+pub fn check_new(brd: &Node, copper: &[Copper], standing: &[Option<String>], signal: &str, new: &[Copper], wires: &[(Pt, Pt, f64)], vias: &[(Pt, f64)]) -> Vec<Issue> {
+    let rules = Rules::of(Some(brd));
+    let classes = board::Clearances::of(brd);
+    let reach = widest_clearance(brd, &rules);
+    let mut out = vec![];
+    let boxes: Vec<_> = copper.iter().map(|c| c.shape.bbox()).collect();
+    let mut seen = HashSet::new();
+    for (k, n) in new.iter().enumerate() {
+        let own = n.shape.bbox();
+        for (i, b) in copper.iter().enumerate() {
+            let of_b = standing[i].as_deref();
+            if apart(own, boxes[i], reach) || n.layers & b.layers == 0 || of_b == Some(signal) || seen.contains(&(k, b.obj)) {
+                continue;
+            }
+            if too_close(&mut out, &rules, &classes, n, Some(signal), b, of_b) {
+                seen.insert((k, b.obj));
+            }
+        }
+    }
+    for &(a, b, width) in wires {
+        thin(&mut out, signal, vec![a, b], width, rules.len("msWidth"), 0);
+    }
+    let smallest = rules.len("msDrill");
+    for &(at, drill) in vias {
+        if drill < smallest - 1e-4 {
+            let msg = format!("Drill of via of {signal} is {} (minimum {})", md(drill), md(smallest));
+            pointed(&mut out, "Drill Size", msg, at, at).r = smallest / 2.0;
+        }
+    }
+    out_of_bounds(&mut out, brd, &rules, new);
+    out
 }
 
 /// Marks the findings the drawing lists as accepted.
@@ -254,7 +433,11 @@ pub fn standing_signals(copper: &[Copper]) -> Vec<Option<String>> {
             _ => {}
         }
     }
-    let touch = |a: usize, b: usize| copper[a].layers & copper[b].layers != 0 && copper[a].shape.gap(&copper[b].shape) <= 0.0;
+    // Footprints can draw thousands of lines: their boxes are compared first.
+    let boxes: Vec<_> = copper.iter().map(|c| c.shape.bbox()).collect();
+    let touch = |a: usize, b: usize| {
+        copper[a].layers & copper[b].layers != 0 && !apart(boxes[a], boxes[b], 0.0) && copper[a].shape.gap(&copper[b].shape) <= 0.0
+    };
     for (mut left, pads) in owners.into_values() {
         while let Some(first) = left.pop() {
             let mut joined = vec![first];
@@ -287,7 +470,8 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
     let rules = Rules::of(Some(brd));
     let copper = board::copper(brd, &rules);
     let mut out = vec![];
-    let md = |v: f64| format!("{:.3} mm", v);
+    let classes = board::Clearances::of(brd);
+    let boxes: Vec<_> = copper.iter().map(|c| c.shape.bbox()).collect();
 
     let mut grid = Buckets { size: 2.54, map: HashMap::new() };
     for (i, c) in copper.iter().enumerate() {
@@ -295,16 +479,12 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
             grid.map.entry(cell).or_default().push(i);
         }
     }
-    let mut max_clear = 0.0f64;
-    for k in ["mdWireWire", "mdWirePad", "mdWireVia", "mdPadPad", "mdPadVia", "mdViaVia", "mdSmdPad", "mdSmdVia", "mdSmdSmd"] {
-        max_clear = max_clear.max(rules.len(k));
-    }
-    max_clear = max_clear.max(board::widest_class_clearance(brd));
+    let max_clear = widest_clearance(brd, &rules);
     let signals = standing_signals(&copper);
     let mut seen: HashSet<(u64, u64)> = HashSet::new();
     for (i, a) in copper.iter().enumerate() {
         let mut near: Vec<usize> = grid
-            .cells(a.shape.bbox(), max_clear)
+            .cells(boxes[i], max_clear)
             .iter()
             .filter_map(|c| grid.map.get(c))
             .flatten()
@@ -316,7 +496,7 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
         for j in near {
             let b = &copper[j];
             let (of_a, of_b) = (signals[i].as_deref(), signals[j].as_deref());
-            if a.layers & b.layers == 0 || (of_a.is_some() && of_a == of_b) {
+            if a.layers & b.layers == 0 || (of_a.is_some() && of_a == of_b) || apart(boxes[i], boxes[j], max_clear) {
                 continue;
             }
             // Pads of one footprint are the library's business unless both carry signals.
@@ -326,34 +506,24 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
             if a.kind == Kind::Plain && b.kind == Kind::Plain {
                 continue;
             }
-            let need = required(&rules, a, b).max(board::class_clearance(brd, of_a, of_b));
-            let gap = a.shape.gap(&b.shape);
-            if gap < need - 1e-4 && seen.insert((a.obj.min(b.obj), a.obj.max(b.obj))) {
-                let (kind, msg) = if gap <= 0.0 {
-                    ("Overlap", format!("{} overlaps {}", a.label, b.label))
-                } else {
-                    ("Clearance", format!("{} is {} from {} (needs {})", a.label, md(gap), b.label, md(need)))
-                };
-                let at = centre(if a.kind == Kind::Wire { &b.shape } else { &a.shape });
-                pointed(&mut out, kind, msg, at, a.shape.spot(&b.shape));
+            let pair = (a.obj.min(b.obj), a.obj.max(b.obj));
+            if !seen.contains(&pair) && too_close(&mut out, &rules, &classes, a, of_a, b, of_b) {
+                seen.insert(pair);
             }
         }
     }
     let min_width = rules.len("msWidth");
     let min_drill = rules.len("msDrill");
-    let mut drills: Vec<(Pt, f64, String)> = vec![];
+    // Where, how wide, whose, and the via to widen if it is one.
+    let mut drills: Vec<(Pt, f64, String, u64)> = vec![];
     for s in brd.list("signals") {
         for c in &s.children {
-            if c.tag == "wire" && (1..=16).contains(&c.i("layer")) && c.f("width") < min_width - 1e-4 {
-                let msg = format!("Trace of {} is {} wide (minimum {})", s.s("name"), md(c.f("width")), md(min_width));
+            if c.tag == "wire" && (1..=16).contains(&c.i("layer")) {
                 let (a, b) = ends(c);
-                let line = arc_points(a, b, c.f("curve"));
-                let half = (line.len() - 1) / 2;
-                let middle = ((line[half].0 + line[line.len() - 1 - half].0) / 2.0, (line[half].1 + line[line.len() - 1 - half].1) / 2.0);
-                pointed(&mut out, "Width", msg, a, middle);
+                thin(&mut out, s.s("name"), arc_points(a, b, c.f("curve")), c.f("width"), min_width, c.id);
             }
             if c.tag == "via" {
-                drills.push(((c.f("x"), c.f("y")), c.f("drill"), format!("via of {}", s.s("name"))));
+                drills.push(((c.f("x"), c.f("y")), c.f("drill"), format!("via of {}", s.s("name")), c.id));
             }
         }
     }
@@ -363,82 +533,40 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
             for c in p.children.iter().filter(|c| c.tag == "pad" || c.tag == "hole") {
                 // A footprint's plain holes have no name of their own.
                 let which = if c.s("name").is_empty() { "hole" } else { c.s("name") };
-                drills.push((place.pt((c.f("x"), c.f("y"))), c.f("drill"), format!("{} {which}", e.s("name"))));
+                drills.push((place.pt((c.f("x"), c.f("y"))), c.f("drill"), format!("{} {which}", e.s("name")), 0));
             }
         }
     }
     for h in brd.list("plain").iter().filter(|h| h.tag == "hole") {
-        drills.push(((h.f("x"), h.f("y")), h.f("drill"), "board hole".into()));
+        drills.push(((h.f("x"), h.f("y")), h.f("drill"), "board hole".into(), 0));
     }
     drills.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
     for (i, a) in drills.iter().enumerate() {
         if a.1 < min_drill - 1e-4 {
             let msg = format!("Drill of {} is {} (minimum {})", a.2, md(a.1), md(min_drill));
-            issue(&mut out, "error", "Drill Size", msg, a.0, 0);
+            let found = pointed(&mut out, "Drill Size", msg, a.0, a.0);
+            found.r = min_drill / 2.0;
+            if a.3 != 0 {
+                found.obj = vec![a.3];
+                found.fix = "drill";
+            }
         }
         for b in drills[i + 1..].iter().take_while(|b| b.0 .0 - a.0 .0 < 10.0) {
             let gap = dist(a.0, b.0) - (a.1 + b.1) / 2.0;
             if gap < rules.len("mdDrill") - 1e-4 {
                 let between = ((a.0 .0 + b.0 .0) / 2.0, (a.0 .1 + b.0 .1) / 2.0);
-                pointed(&mut out, "Drill Distance", format!("Drills of {} and {} are too close", a.2, b.2), a.0, between);
+                let found = pointed(&mut out, "Drill Distance", format!("Drills of {} and {} are too close", a.2, b.2), a.0, between);
+                found.r = (rules.len("mdDrill") / 2.0).max(0.2);
+                found.detail = format!("{} apart (needs {})", md(gap.max(0.0)), md(rules.len("mdDrill")));
             }
         }
     }
-    // Board edge.
-    let edge = rules.len("mdCopperDimension");
-    let outline: Vec<Shape> = brd
-        .list("plain")
-        .iter()
-        .filter(|w| w.tag == "wire" && w.i("layer") == 20)
-        .flat_map(|w| {
-            let (a, b) = ends(w);
-            arc_points(a, b, w.f("curve")).windows(2).map(|s| Shape::capsule(s[0], s[1], 0.0)).collect::<Vec<_>>()
-        })
-        .collect();
-    let mut near_edge = HashSet::new();
-    for c in &copper {
-        let b = c.shape.bbox();
-        for o in &outline {
-            let ob = o.bbox();
-            if b.0 > ob.2 + edge || ob.0 > b.2 + edge || b.1 > ob.3 + edge || ob.1 > b.3 + edge {
-                continue;
-            }
-            if c.shape.gap(o) < edge - 1e-4 && near_edge.insert(c.obj) {
-                pointed(&mut out, "Dimension", format!("{} is too close to the board edge", c.label), centre(&c.shape), c.shape.spot(o));
-            }
-        }
-    }
-    // Areas where copper or vias are forbidden.
-    for r in brd.list("plain") {
-        let layer = r.i("layer");
-        if !(41..=43).contains(&layer) {
-            continue;
-        }
-        let area = match r.tag.as_str() {
-            "rectangle" => Shape {
-                pts: vec![(r.f("x1"), r.f("y1")), (r.f("x2"), r.f("y1")), (r.f("x2"), r.f("y2")), (r.f("x1"), r.f("y2"))],
-                r: 0.0,
-            },
-            "polygon" => Shape { pts: board::outline(r, &Place::default()), r: 0.0 },
-            "circle" => Shape::disc((r.f("x"), r.f("y")), 2.0 * r.f("radius") + r.f("width")),
-            _ => continue,
-        };
-        for c in &copper {
-            let hit = match layer {
-                41 => c.kind == Kind::Wire && c.layers & 1 != 0,
-                42 => c.kind == Kind::Wire && c.layers & 0x8000 != 0,
-                _ => c.kind == Kind::Via,
-            };
-            if hit && c.shape.gap(&area) <= 0.0 {
-                pointed(&mut out, "Restrict", format!("{} is inside a restricted area", c.label), centre(&c.shape), c.shape.spot(&area));
-            }
-        }
-    }
+    out_of_bounds(&mut out, brd, &rules, &copper);
     // Still to route.
     let pours = pour::with(brd, &rules, &copper);
     for (a, b, layer, at) in pour::clashes(brd, &rules, &pours) {
         let msg = format!("Polygons of {a} and {b} overlap on layer {layer} with the same rank; give one a higher rank number");
-        issue(&mut out, "error", "Overlap", msg, at, 0);
+        pointed(&mut out, "Overlap", msg, at, at).r = 0.5;
     }
     let mut members: Vec<_> = rats::by_signal(&copper).into_iter().collect();
     members.sort();
@@ -451,6 +579,7 @@ pub fn drc(brd: &Node) -> Vec<Issue> {
             issue(&mut out, "warning", "Airwire", msg, a, 0);
             if let Some(found) = out.last_mut() {
                 found.to = Some(b);
+                found.fix = "route";
             }
         }
     }

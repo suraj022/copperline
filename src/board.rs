@@ -140,6 +140,13 @@ pub struct Copper {
     pub label: String,
 }
 
+impl Copper {
+    /// Copper of a signal that is not on the board yet.
+    pub fn new(kind: Kind, shape: Shape, layers: u32, signal: &str, label: String) -> Copper {
+        Copper { shape, layers, signal: Some(signal.into()), kind, obj: 0, owner: 0, anchors: vec![], thermals: false, spoke: 0.0, label }
+    }
+}
+
 /// (element name, pad name) -> signal name
 pub fn contacts(brd: &Node) -> HashMap<(String, String), String> {
     let mut m = HashMap::new();
@@ -351,6 +358,37 @@ pub fn class_clearance(brd: &Node, a: Option<&str>, b: Option<&str>) -> f64 {
     match (a, b) {
         (Some(a), Some(b)) => own.max(entry(a.max(b), a.min(b))),
         _ => own,
+    }
+}
+
+/// [`class_clearance`] with the board's signals and classes looked up once,
+/// for checking very many pairs.
+pub struct Clearances<'a> {
+    of: HashMap<&'a str, i64>,
+    table: HashMap<(i64, i64), f64>,
+}
+
+impl<'a> Clearances<'a> {
+    pub fn of(brd: &'a Node) -> Clearances<'a> {
+        let of = brd.list("signals").iter().map(|s| (s.s("name"), s.i("class"))).collect();
+        let mut table = HashMap::new();
+        for c in brd.list("classes") {
+            for x in c.children.iter().filter(|x| x.tag == "clearance") {
+                table.entry((c.i("number"), x.i("class"))).or_insert_with(|| x.f("value"));
+            }
+        }
+        Clearances { of, table }
+    }
+
+    pub fn between(&self, a: Option<&str>, b: Option<&str>) -> f64 {
+        let class = |s: Option<&str>| s.and_then(|name| self.of.get(name).copied());
+        let entry = |of, to| self.table.get(&(of, to)).copied().unwrap_or(0.0);
+        let (a, b) = (class(a), class(b));
+        let own = a.map_or(0.0, |a| entry(a, a)).max(b.map_or(0.0, |b| entry(b, b)));
+        match (a, b) {
+            (Some(a), Some(b)) => own.max(entry(a.max(b), a.min(b))),
+            _ => own,
+        }
     }
 }
 

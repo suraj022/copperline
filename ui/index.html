@@ -13,6 +13,7 @@
   </div>
   <div class="doc"><span id="docname"></span><span id="dirty" title="Unsaved changes"></span></div>
   <div class="tb-right">
+    <button id="version"></button>
     <span id="themebox"></span>
     <div id="winbuttons">
       <button data-win="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
@@ -46,6 +47,7 @@
     </div>
     <div id="marks" class="float hidden"></div>
     <div id="marktip" class="float hidden"></div>
+    <div id="markpop" class="float hidden" role="dialog" aria-label="Check finding"></div>
     <div id="empty" class="hidden"></div>
   </section>
   <aside id="side">
@@ -61,7 +63,7 @@
 
 <main id="home" class="hidden"></main>
 
-<footer id="status"><span id="coords"></span><span id="gridinfo"></span><span id="message"></span><span class="spacer"></span><button id="fbstate" class="hidden" data-act="fb"></button><span>Offline · no account needed</span></footer>
+<footer id="status"><span id="coords"></span><span id="gridinfo"></span><span id="message"></span><span class="spacer"></span><button id="fbstate" class="hidden" data-act="fb"></button><span>No account needed</span></footer>
 
 <section id="preview" class="hidden">
   <div id="pvbar"></div>
@@ -86,6 +88,7 @@
 <script src="app.js"></script>
 <script src="routing.js"></script>
 <script src="more.js"></script>
+<script src="change.js"></script>
 <script src="library.js"></script>
 <script src="preview.js"></script>
 <script src="view3d.js"></script>

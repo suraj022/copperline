@@ -26,6 +26,10 @@ const ICONS = {
   rect: '<rect x="4" y="6" width="16" height="12"/>',
   route: '<path d="M5 19v-5l9-9h5"/><circle cx="5" cy="19" r="2.2"/><circle cx="19" cy="5" r="2.2"/>',
   ripup: '<path d="M5 19L19 5" stroke-dasharray="3 3"/><path d="M5 5l5 5M10 5l-5 5"/>',
+  relayer: '<path d="M4 6h16M4 18h16"/><path d="M12 8.5v7M9 12.5l3 3 3-3"/>',
+  optimize: '<path d="M3 8l5 2 4-3 4 3 5-2" opacity=".45"/><path d="M3 16h18"/><circle cx="3" cy="16" r="1.6"/><circle cx="21" cy="16" r="1.6"/>',
+  change: '<path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.6"/><circle cx="10" cy="17" r="2.6"/>',
+  unpour: '<path d="M12 3l8 6-3 10H7L4 9z" stroke-dasharray="3 3"/>',
   auto: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   view3d: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
   preview: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="7.5" cy="9.5" r="1.3"/><circle cx="16.5" cy="14.5" r="1.3"/><path d="M9 9.5h3l3 5"/>',
@@ -73,11 +77,14 @@ const TOOLS = [
   ['select', 'Select and drag', 'V', 'sch brd lib'], ['group', 'Select inside a drawn shape', 'G', 'sch brd lib'],
   ['move', 'Move', 'M', 'sch brd lib'], ['rotate', 'Rotate', 'R', 'sch brd lib'], ['mirror', 'Mirror', 'X', 'sch brd lib'],
   ['copy', 'Copy', 'C', 'sch brd lib'], ['paste', 'Paste (Ctrl+V)', '', 'sch brd lib'], ['delete', 'Delete', 'D', 'sch brd lib'],
-  ['smash', 'Smash: move a part’s name and value on their own', '', 'sch brd'], ['show', 'Highlight a part or net', '', 'sch brd'], null,
+  ['smash', 'Smash: move a part’s name and value on their own', '', 'sch brd'], ['show', 'Highlight a part or net', '', 'sch brd'],
+  ['change', 'Change: pick a setting, then click what should have it', '', 'sch brd lib'],
+  ['optimize', 'Optimize: make traces and nets into as few straight pieces as possible (the selected ones, or all)', '', 'sch brd'], null,
   ['add', 'Add a part', 'A', 'sch brd'], ['net', 'Draw a net (wire)', 'N', 'sch'],
   ['bus', 'Draw a bus', '', 'sch'], ['label', 'Label a net', 'L', 'sch'], ['junction', 'Junction dot', 'J', 'sch'],
   ['pinswap', 'Swap two pins', '', 'sch'], ['gateswap', 'Swap two gates', '', 'sch'],
-  ['route', 'Route a trace', 'T', 'brd'], ['ripup', 'Rip up a trace', 'U', 'brd'],
+  ['route', 'Route a trace', 'T', 'brd'], ['ripup', 'Rip up: one trace, connected copper or everything', 'U', 'brd'],
+  ['relayer', 'Move a trace to another layer', '', 'brd'],
   ['rats', 'Ratsnest: recalculate the unrouted connections (airwires)', '', 'brd'], ['auto', 'Auto-route', '', 'brd'],
   ['via', 'Via', '', 'brd'], ['signal', 'Connect pads (board without schematic)', '', 'brd'],
   ['meander', 'Lengthen a trace (length tuning)', '', 'brd'], ['fanout', 'Fan out a surface-mounted part', '', 'brd'],
@@ -100,6 +107,8 @@ function toolFits(t) {
 }
 
 const HINTS = {
+  change: 'Click each thing to change it · pick another setting above or with the toolbar button',
+  relayer: 'Click a trace to move it, between its pads and vias, to another layer · Shift-click moves one straight piece',
   select: 'Click to select · drag a trace or a copper-area side or corner · Shift-drag moves a whole area · right-click for more',
   group: 'Click around the things you want · double-click closes the shape',
   paste: 'Click to drop what you copied · Esc when done',
@@ -118,7 +127,7 @@ const HINTS = {
   net: 'Click a pin to start · click to bend · right-click changes the bend · double-click ends',
   bus: 'Click to draw a bus · double-click ends', label: 'Click a net to show its name', junction: 'Click where net wires cross to join them',
   route: 'Click a pad to start · Enter completes · Backspace steps back · Space: via to the next layer, click to place it · right-click: move the 45° corner',
-  ripup: 'Click a trace or via to turn it back into an airwire', polygon: 'Click the corners · double-click closes the area · Ratsnest fills it with copper · Backspace steps back',
+  ripup: 'Click a trace or via to turn it back into airwires', polygon: 'Click the corners · double-click closes the area · Ratsnest fills it with copper · Backspace steps back',
   hole: 'Click to place a mounting hole', text: 'Click to place text', line: 'Click to draw · double-click ends',
   circle: 'Click the centre, then the edge', rect: 'Click one corner, then the opposite one',
   add: 'Click to place · right-click rotates · middle-click mirrors · Esc when done',
@@ -138,7 +147,7 @@ const S = {
   prefs: { wheelStep: 10, wheelReverse: false, pinchSpeed: 2.5, boardBackground: 'theme', schematicBackground: 'theme', gridShow: true, cursor: 'small', reach: 7, snapLength: 0.508, snapPads: true, bends: [0, 1, 4, 2, 3], trackWidth: 0.1524, viaDrill: 0.3 },
   opts: {
     width: 0.1524, drill: 0.3, layer: 1, drawLayer: { sch: 97, brd: 21, symbols: 94, packages: 21 }, signal: 'GND', viaSignal: '',
-    miter: 1.27, round: false, moveMode: 'keep', obstacles: 'walk', loops: 'yes',
+    toLayer: 0, ripup: 'trace', miter: 1.27, round: false, moveMode: 'keep', obstacles: 'walk', loops: 'yes',
     pin: { name: '', length: 'middle', direction: 'io', function: 'none', visible: 'both', turn: 0 },
     pad: { name: '', drill: 0.8, diameter: 0, shape: 'round' },
     smd: { name: '', dx: 1.5, dy: 0.6, roundness: 0, layer: 1, turn: 0 },
@@ -256,7 +265,8 @@ function renderChrome() {
   $('#topbar').classList.toggle('hidden', !editing && !open);
   $('#actions').innerHTML = editing ? (lib ? '' : act('check', 'check', S.view === 'sch' ? 'Check the schematic (ERC)' : 'Check the board (DRC)', false, S.view === 'sch' ? 'ERC' : 'DRC'))
     + (S.view === 'brd' ? act('ratsnest', 'rats', 'Ratsnest: pour the copper areas again and recalculate the airwires', !st.brd, 'Ratsnest')
-      + act('airwires', 'airwires', 'Update the airwires only: copper areas are not poured again', !st.brd, 'Airwires') : '')
+      + act('unpour', 'unpour', 'Un-pour: show copper areas as outlines only (Ratsnest fills them again)', !st.brd || !painter.pours?.length, 'Un-pour')
+      +act('airwires', 'airwires', 'Update the airwires only: copper areas are not poured again', !st.brd, 'Airwires') : '')
     + (S.view === 'brd' ? act('preview', 'preview','Preview the board as it will be manufactured', !st.brd, 'Preview') : '')
     + (S.view === 'brd' ? act('view3d', 'view3d', 'See the board in 3D', !st.brd, '3D') : '')
     + (S.view === 'brd' ? act('export', 'export', 'Make factory files (Gerber, drill, parts list)', !st.brd, 'Export') : '')
@@ -286,7 +296,7 @@ function renderChrome() {
   $('#designtab').textContent = lib ? 'Library' : 'Parts & nets';
   document.querySelector('.tabs [data-tab="check"]').classList.toggle('hidden', lib);
   $('#sheets').classList.toggle('hidden', !$('#sheets').innerHTML);
-  $('#hint').textContent = editing ? (HINTS[S.tool] || '') + (S.view === 'brd' && S.airwires ? `  ·  ${S.airwires} airwire${S.airwires > 1 ? 's' : ''} left` : '') : '';
+  $('#hint').textContent = editing ? (S.tool === 'ripup' ? ripupHint() : HINTS[S.tool] || '') + (S.view === 'brd' && S.airwires ? `  ·  ${S.airwires} airwire${S.airwires > 1 ? 's' : ''} left` : '') : '';
   $('#gridinfo').textContent = editing ? `Grid ${+S.grid.toFixed(4)} mm (${+(S.grid / 0.0254).toFixed(2)} mil)` : '';
   // Whether the schematic and board still match; only a pair has anything to say.
   const fb = $('#fbstate'), differ = st.differences;
@@ -332,6 +342,9 @@ function renderOptions() {
     h += `<label>Signal <input data-opt="signal" value="${esc(S.opts.signal)}"></label>`;
   }
   if (t === 'via') h += `<label>Signal <input data-opt="viaSignal" value="${esc(S.opts.viaSignal)}" placeholder="under pointer"></label><label>Drill <input data-opt="drill" value="${S.opts.drill}"></label>`;
+  if (t === 'change' && S.change) h += `<button class="btn" data-act="changepick" title="Choose another setting">${esc(S.change.label)} ▾</button>`;
+  if (t === 'ripup') h += option('ripup', 'Rip up', [['trace', 'One trace'], ['connected', 'Connected copper']]) + '<button class="btn" data-act="ripall">Rip up everything…</button>';
+  if (t === 'relayer') h += option('toLayer', 'Move to', [[0, 'The other side'], ...S.copper.map(n => [n, n === 1 ? 'Top' : n === 16 ? 'Bottom' : `Inner ${n}`])]) + `<label>Via drill <input data-opt="drill" value="${S.opts.drill}"></label>`;
   if (t === 'signal') h += `<label>Name <input data-opt="viaSignal" value="${esc(S.opts.viaSignal)}" placeholder="automatic"></label>`;
   if (t === 'miter') h += `<label>Size mm <input data-opt="miter" value="${S.opts.miter}"></label><button class="btn" data-act="miterround">${S.opts.round ? 'Rounded' : 'Straight'}</button>`;
   if (t === 'fanout') h += `<label>Width <select data-opt="width">${[...new Set([...WIDTHS, S.opts.width])].sort((a, b) => a - b).map(w => `<option value="${w}" ${w === S.opts.width ? 'selected' : ''}>${shownLength(w)} ${S.units || 'mm'}</option>`).join('')}</select></label><label>Via drill <input data-opt="drill" value="${S.opts.drill}"></label>`;
@@ -361,6 +374,7 @@ function renderPanel() {
   if (S.tab === 'check' && S.view !== 'lib') {
     const label = S.view === 'sch' ? 'Run electrical check (ERC)' : 'Run design rule check (DRC)';
     let h = `<button class="btn primary wide" data-act="check">${label}</button><div style="height:12px"></div>`;
+    if (S.view === 'brd') h += `<label class="check" style="margin-bottom:12px"><input type="checkbox" id="livedrc" ${S.prefs.liveDrc ? 'checked' : ''}> Live DRC: check after every change and while routing</label>`;
     if (S.state.sch && S.state.brd) h += '<button class="btn wide" data-act="fb">Compare schematic and board…</button><div style="height:12px"></div>';
     if (S.issues && S.issues.view === S.view) h += issuesHtml(S.issues.list);
     el.innerHTML = h;
@@ -381,6 +395,7 @@ function renderPanel() {
         label = label.replace('(mm)', `(${S.units})`);
         input = f.kind === 'fixed' ? `<div class="fixed">${shownLength(+f.value)}</div>` : `<input data-prop="${f.key}" data-length value="${shownLength(+f.value)}">`;
       }
+      if (f.key === 'netname' && info.namelocked) input += '<button class="btn" data-act="renamenet">Rename in the schematic</button>';
       return `<div class="field"><span>${esc(label)}</span>${input}</div>`;
     }).join('')
       + (info.attributes ? `<div class="field"><span>Attributes</span>${info.attributes.map(a => `<div class="attr"><label title="${esc(a.name)}">${esc(a.name)}</label><input data-attr="${esc(a.name)}" value="${esc(a.value)}"><button data-delattr="${esc(a.name)}" title="Remove">×</button></div>`).join('')}<button class="btn" data-act="addattr">Add an attribute…</button></div>` : '')
@@ -618,6 +633,9 @@ function ratsnestDone(n) {
 function setTool(t) {
   cancel(false);
   if (t === 'add') { openPicker(); return; }
+  if (t === 'change') { openChange(); return; }
+  if (t === 'ripup') { openRipup(); return; }
+  if (t === 'optimize') { optimizeLines(); return; }
   if (t === 'rats') { act('ratsnest').then(ratsnestDone); return; }
   if (t === 'auto') { autorouteDialog(); return; }
   if (t === 'outline') { outlineDialog(); return; }
@@ -631,7 +649,9 @@ function setTool(t) {
 
 function cancel(leaveTool = true) {
   const busy = S.wire || S.route || S.carry || S.ghost || S.shape || S.box || S.drag || S.first;
-  if (S.route) endRoute();
+  // Leaving a route keeps the traces already laid, as in the original; only the
+  // stretch still following the pointer is dropped.
+  if (S.route) finishRoute();
   S.wire = S.carry = S.ghost = S.shape = S.box = S.drag = S.first = null;
   hideMenu();
   if (leaveTool) {
@@ -692,12 +712,12 @@ async function clickTool() {
     await dropDrag(c);
     return;
   }
-  if (['move', 'rotate', 'mirror', 'copy', 'delete', 'ripup'].includes(t)) {
+  if (['move', 'rotate', 'mirror', 'copy', 'delete'].includes(t)) {
     const ids = await pickAt();
     if (!ids.length) return;
     const id = ids[0];
     if (t === 'move') {
-      const mouse = S.mouse.slice(), how = S.keys;
+      const mouse = S.mouse.slice(), how = S.mods;
       await select(S.selected.has(id) ? [...S.selected] : [id]);
       S.carry = grab(mouse, at, how);
     }
@@ -708,13 +728,15 @@ async function clickTool() {
       if (info?.tag === 'polygon') await deleteCorner(id, S.mouse.slice());
       else await act('delete', { ids: [id] });
     }
-    else if (t === 'ripup') await act('ripup', { ids: [id] });
     else {
       const made = await act('duplicate', { ids: [id], dx: 0, dy: 0 });
       if (made?.length) { await select(made); S.carry = grab(S.mouse, at, { whole: true, mode: 'off' }); draw(); }
     }
     return;
   }
+  if (t === 'change') return changeClick();
+  if (t === 'ripup') return ripupClick();
+  if (t === 'relayer') return relayerClick();
   if (await moreClicks(t, at)) return;
   if (['net', 'bus', 'line', 'polygon', 'group', 'signal'].includes(t)) {
     if (!S.wire) { S.wire = { pts: [at] }; draw(); return; }
@@ -797,9 +819,9 @@ canvas.addEventListener('pointerdown', async e => {
   hideMenu();
   if (e.button === 2) { await rightClick(e); return; }
   if (e.button !== 0) return;
-  S.keys = { arc: e.ctrlKey, whole: e.shiftKey };
+  S.mods = { arc: e.ctrlKey, whole: e.shiftKey };
   if (S.tool !== 'select' || S.ghost || S.carry) { await clickTool(); return; }
-  const at = S.mouse.slice(), from = S.snap.slice(), keys = S.keys;
+  const at = S.mouse.slice(), from = S.snap.slice(), keys = S.mods;
   const again = S.lastDown && e.timeStamp - S.lastDown.time < 400 && Math.hypot(S.px[0] - S.lastDown.px[0], S.px[1] - S.lastDown.px[1]) < 5;
   S.lastDown = { time: e.timeStamp, px: S.px.slice() };
   S.down = { at, px: S.px.slice(), released: false };
@@ -1195,6 +1217,9 @@ async function exported(done) {
 async function saveImage() {
   const path = await invoke('pick_path', { kind: 'image', name: `${S.state.name}-${S.view === 'sch' ? 'schematic' : 'board'}.png` });
   if (!path) return;
+  // As in the original, error areas are never part of a picture or print.
+  const found = S.issues;
+  S.issues = null;
   paintNow();
   const c = document.createElement('canvas');
   c.width = canvas.width; c.height = canvas.height;
@@ -1202,6 +1227,8 @@ async function saveImage() {
   x.fillStyle = getComputedStyle(canvas).getPropertyValue('--canvas');
   x.fillRect(0, 0, c.width, c.height);
   x.drawImage(canvas, 0, 0);
+  S.issues = found;
+  draw();
   try {
     await invoke('write_image', { path, data: c.toDataURL('image/png').split(',')[1] });
     toast('Picture saved.');
@@ -1212,7 +1239,7 @@ async function runCheck() {
   const cmd = S.view === 'sch' ? 'erc' : 'drc';
   try {
     const list = await call(cmd);
-    S.issues = { view: S.view, list };
+    S.issues = { view: S.view, list, ready: true };
     S.tab = 'check';
     Marks.at = -1;
     renderPanel();
@@ -1240,7 +1267,8 @@ async function goIssue(k) {
   painter.view.x = i.x;
   painter.view.y = i.y;
   painter.view.k = Math.max(painter.view.k, S.view === 'sch' ? 14 : 40);
-  S.selected = new Set(await call('pick', { x: i.x, y: i.y, tol: 0.3 }).then(ids => ids.slice(0, 1)));
+  // The trace at fault is named; otherwise whatever lies there is taken.
+  S.selected = new Set(i.obj?.[0] ? [i.obj[0]] : await call('pick', { x: i.x, y: i.y, tol: 0.3 }).then(ids => ids.slice(0, 1)));
   S.info = S.selected.size ? await call('info', { id: [...S.selected][0] }).catch(() => null) : null;
   renderChrome();
   showMark(k);
@@ -1248,6 +1276,11 @@ async function goIssue(k) {
 
 const actions = {
   ratsnest: () => setTool('rats'),
+  changepick: () => openChange(),
+  ripall: () => ripupAll(),
+  unpour: async signal => {
+    if (await act('unpour', { signal: typeof signal === 'string' ? signal : '' }) !== null) toast('Copper areas are outlines again. Ratsnest fills them.');
+  },
   airwires: async () => {
     const n = await act('airwires');
     if (n === null) return;
@@ -1266,6 +1299,7 @@ const actions = {
   addpart: () => openPicker(),
   makepart: makePartDialog,
   close: closeModal,
+  renamenet: () => S.info?.namelocked && renameInSchematic(S.info.namelocked),
   undo: () => act('undo'), redo: () => act('redo'),
   fb: () => fbDialog(),
   save: () => save(), check: runCheck, export: () => exportDialog(), image: saveImage,
@@ -1321,7 +1355,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('change', async e => {
   const d = e.target.dataset, v = e.target.value;
-  if (d.prop && S.selected.size === 1) await act('set', { id: [...S.selected][0], key: d.prop, value: d.length !== undefined && !Number.isNaN(typedLength(v)) ? String(typedLength(v)) : v });
+  if (d.prop && S.selected.size === 1) await setField([...S.selected][0], d.prop, d.length !== undefined && !Number.isNaN(typedLength(v)) ? String(typedLength(v)) : v);
   if (d.opt === 'grid') await act('grid', { mm: +v });
   else if (d.opt === 'width') { S.opts.width = +v; rememberSize('width', +v); }
   else if (d.opt === 'drill') { S.opts.drill = +v || S.prefs.viaDrill; rememberSize('drill', S.opts.drill); }
@@ -1329,6 +1363,8 @@ document.addEventListener('change', async e => {
   else if (d.opt === 'drawLayer') S.opts.drawLayer[drawKey()] = +v;
   else if (d.opt === 'signal') S.opts.signal = v;
   else if (d.opt === 'viaSignal') S.opts.viaSignal = v;
+  else if (d.opt === 'toLayer') S.opts.toLayer = +v;
+  else if (d.opt === 'ripup') { S.opts.ripup = v; renderChrome(); }
   else if (['moveMode', 'obstacles', 'loops'].includes(d.opt)) { S.opts[d.opt] = v; setPrefs({ prefs: { [d.opt]: v } }); previewRoute(); }
   else if (d.opt === 'miter') S.opts.miter = +v || 1.27;
   else if (d.opt?.includes('.')) { const [tool, k] = d.opt.split('.'); S.opts[tool][k] = k === 'layer' ? +v : v; draw(); }
@@ -1345,7 +1381,9 @@ async function command(text) {
   if (await extraCommand(w, arg, rest)) return;
   // Anything with coordinates or several commands is run as a script.
   if (/[(;]/.test(text)) return runScript(text);
-  if (w === 'CHANGE' && rest.length === 2 && S.selected.size) return act('change', { ids: [...S.selected], key: rest[0].toLowerCase(), value: rest[1] });
+  if (w === 'CHANGE' && !rest.length) return openChange();
+  if (w === 'OPTIMIZE' && !rest.length) return optimizeLines();
+  if (w === 'CHANGE' && rest.length === 2) return startChange(rest[0].toLowerCase(), rest[1], `${rest[0]} → ${rest[1]}`);
   if (w === 'SHOW' && arg) return showName(arg.replace(/'/g, ''));
   const byName = ['ROTATE', 'MIRROR', 'DELETE', 'SMASH', 'LOCK', 'ATTRIBUTE', 'CLASS', 'EDIT', 'LAYER', 'CHANGE'].includes(w) && rest.length;
   if (byName || (['NAME', 'VALUE'].includes(w) && rest.length > 1)) return runScript(text);
@@ -1375,6 +1413,7 @@ async function command(text) {
   if (w === '3D') { await switchView('brd'); return openView3d(); }
   if (w === 'STEP') { await switchView('brd'); return exportStep(); }
   if (w === 'AUTO') return autorouteDialog();
+  if (w === 'RIPUP' && arg.startsWith('@')) return actions.unpour(arg.slice(1).trim());
   if (w === 'RIPUP') return arg === '*' || arg.toUpperCase() === 'ALL' ? act('ripup', { ids: [] }) : setTool('ripup');
   if (w === 'WRITE') return save();
   if (w === 'CAM' || w === 'EXPORT') { await switchView('brd'); return exportDialog(); }
@@ -1407,8 +1446,9 @@ async function command(text) {
     if (S.selected.size !== 1 || !S.info) return toast('Select one object first.', true);
     const key = w === 'VALUE' ? 'value' : S.info.fields.some(f => f.key === 'name') ? 'name' : 'netname';
     const id = [...S.selected][0];
-    if (arg) return act('set', { id, key, value: arg });
-    return ask(w === 'NAME' ? 'Rename' : 'Set value', [{ key: 'v', label: w, value: S.info.fields.find(f => f.key === key)?.value ?? '' }], v => act('set', { id, key, value: v.v }));
+    if (arg) return setField(id, key, arg);
+    if (key === 'netname' && S.info.namelocked) return renameInSchematic(S.info.namelocked);
+    return ask(w === 'NAME' ? 'Rename' : 'Set value', [{ key: 'v', label: w, value: S.info.fields.find(f => f.key === key)?.value ?? '' }], v => setField(id, key, v.v));
   }
   return runScript(text);
 }
@@ -1466,6 +1506,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   setTheme(localStorage.getItem('theme') || 'dark');
   const launch = await invoke('startup');
   await loadPrefs();
+  release.current = launch.version;
+  showVersion();
+  // Not waited for: starting must not depend on the network.
+  if (S.prefs.checkUpdates && !launch.screenshot) checkForUpdate(false);
   await showHome();
   if (launch.open) await openDesign(launch.open, launch.view);
   else if (launch.view) { await newDesign(); if (launch.view === 'brd') await switchView('brd'); }

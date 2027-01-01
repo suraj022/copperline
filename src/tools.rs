@@ -5,6 +5,7 @@
 use crate::board::{self, Kind};
 use crate::edit::{self, Project, View};
 use crate::geom::*;
+use crate::model::wire as wire_between;
 use crate::model::*;
 use crate::nets;
 use crate::xml::{num, Node};
@@ -609,9 +610,270 @@ pub fn align(p: &mut Project, view: View, sheet: usize, ids: &[u64], how: &str) 
     })
 }
 
+/// The pieces that make one trace with `id`: those on its layer joined to it
+/// without passing an end (a pad or a via).
+fn trace_of(wires: &[(u64, u16, Pt, Pt)], id: u64, end: impl Fn(Pt) -> bool) -> HashSet<u64> {
+    let layer = wires.iter().find(|w| w.0 == id).map(|w| w.1);
+    let mut run = HashSet::from([id]);
+    let mut next = vec![id];
+    while let Some(current) = next.pop() {
+        let Some(&(_, _, a, b)) = wires.iter().find(|w| w.0 == current) else { continue };
+        for q in [a, b] {
+            if end(q) {
+                continue;
+            }
+            for &(other, l, c, d) in wires {
+                if Some(l) == layer && (same(c, q) || same(d, q)) && run.insert(other) {
+                    next.push(other);
+                }
+            }
+        }
+    }
+    run
+}
+
+/// Rips up from the trace or via picked: one straight piece (`piece`), the
+/// trace between pads and vias (`trace`), or all copper joined to it
+/// (`connected`). Copper areas are not touched. A via left with no trace goes
+/// too, unless a copper area uses it.
+pub fn ripup_from(p: &mut Project, id: u64, mode: &str) -> Result<usize, String> {
+    p.change(|p| {
+        let body = p.doc_mut(View::Brd)?.body_mut();
+        let rules = Rules::of(Some(body));
+        let copper = board::copper(body, &rules);
+        let routed = |c: &Node| c.tag == "via" || (c.tag == "wire" && (1..=16).contains(&c.i("layer")));
+        let at = body.list("signals").iter().position(|g| g.children.iter().any(|c| c.id == id && routed(c))).ok_or("Click a trace or via")?;
+        let signal = &body.list("signals")[at];
+        let name = signal.s("name");
+        let pads: Vec<_> = copper.iter().filter(|c| matches!(c.kind, Kind::Pad | Kind::Smd) && c.signal.as_deref() == Some(name)).collect();
+        let wires: Vec<(u64, u16, Pt, Pt)> = signal
+            .children
+            .iter()
+            .filter(|c| c.tag == "wire" && routed(c))
+            .map(|c| {
+                let (a, b) = ends(c);
+                (c.id, c.i("layer") as u16, a, b)
+            })
+            .collect();
+        let vias: Vec<(u64, Pt)> = signal.children.iter().filter(|c| c.tag == "via").map(|v| (v.id, (v.f("x"), v.f("y")))).collect();
+        let is_via = vias.iter().any(|v| v.0 == id);
+
+        let mut gone: HashSet<u64> = match mode {
+            "connected" => {
+                // Whatever touches on a shared layer, or meets at a pad.
+                let items: Vec<(u64, Shape, u32)> = copper.iter().filter(|c| c.signal.as_deref() == Some(name) && matches!(c.kind, Kind::Wire | Kind::Via)).map(|c| (c.obj, c.shape.clone(), c.layers)).collect();
+                let on: Vec<Vec<usize>> = pads
+                    .iter()
+                    .map(|pad| (0..items.len()).filter(|&i| items[i].2 & pad.layers != 0 && pad.shape.gap(&items[i].1) <= 1e-6).collect())
+                    .collect();
+                let mut found = HashSet::from([id]);
+                let mut next = vec![id];
+                while let Some(current) = next.pop() {
+                    let mine: Vec<usize> = (0..items.len()).filter(|&i| items[i].0 == current).collect();
+                    let by_pad = on.iter().filter(|g| g.iter().any(|i| mine.contains(i))).flatten().copied();
+                    let by_touch = (0..items.len()).filter(|&j| mine.iter().any(|&i| items[i].2 & items[j].2 != 0 && items[i].1.gap(&items[j].1) <= 1e-6));
+                    for j in by_pad.chain(by_touch).collect::<Vec<_>>() {
+                        if found.insert(items[j].0) {
+                            next.push(items[j].0);
+                        }
+                    }
+                }
+                found
+            }
+            "trace" if !is_via => trace_of(&wires, id, |q| {
+                let layer = wires.iter().find(|w| w.0 == id).map_or(1, |w| w.1);
+                vias.iter().any(|v| same(v.1, q)) || pads.iter().any(|c| c.layers & board::layer_bit(layer) != 0 && c.shape.point_dist(q) < 1e-3)
+            }),
+            _ => HashSet::from([id]),
+        };
+
+        let orphans: Vec<u64> = vias
+            .iter()
+            .filter(|(v, q)| {
+                let touched = |w: &&(u64, u16, Pt, Pt)| same(w.2, *q) || same(w.3, *q);
+                !gone.contains(v)
+                    && wires.iter().filter(touched).any(|w| gone.contains(&w.0))
+                    && wires.iter().filter(touched).all(|w| gone.contains(&w.0))
+                    && !signal.children.iter().any(|c| c.tag == "polygon" && inside(&board::outline(c, &Place::default()), *q))
+            })
+            .map(|v| v.0)
+            .collect();
+        gone.extend(orphans);
+
+        let signal = &mut body.ensure("signals").children[at];
+        let before = signal.children.len();
+        signal.children.retain(|c| !(routed(c) && gone.contains(&c.id)));
+        Ok(before - signal.children.len())
+    })
+}
+
+/// What a change of layer did: pieces of trace moved, vias added and removed.
+#[derive(Default, serde::Serialize)]
+pub struct Moved {
+    pub pieces: usize,
+    pub added: usize,
+    pub removed: usize,
+    /// Vias that had to sit on a surface pad, for want of room beside it.
+    pub on_pad: usize,
+}
+
+/// Puts a trace on another copper layer and keeps it connected: vias appear
+/// where it now has to reach copper on another layer, and go where they no
+/// longer join anything. `whole` takes all of it between pads and vias;
+/// otherwise only the piece named. `to` 0 means the other side of the board.
+pub fn relayer(p: &mut Project, id: u64, to: u16, whole: bool, drill: f64) -> Result<Moved, String> {
+    p.change(|p| {
+        let body = p.doc_mut(View::Brd)?.body_mut();
+        let rules = Rules::of(Some(body));
+        let copper = board::copper(body, &rules);
+        let layers = board::copper_layers(body);
+        let at = body
+            .list("signals")
+            .iter()
+            .position(|g| g.children.iter().any(|c| c.id == id && c.tag == "wire" && (1..=16).contains(&c.i("layer"))))
+            .ok_or("Click a trace")?;
+        let signal = &body.list("signals")[at];
+        let name = signal.s("name").to_string();
+        let from = signal.children.iter().find(|c| c.id == id).map_or(1, |c| c.i("layer")) as u16;
+        let to = match to {
+            0 if from == 1 => layers.last().copied().unwrap_or(16),
+            0 => 1,
+            l => l,
+        };
+        if !layers.contains(&to) {
+            return Err("The board has no such copper layer".to_string());
+        }
+        if to == from {
+            return Err("The trace is on that layer already".to_string());
+        }
+        let pads: Vec<_> = copper.iter().filter(|c| matches!(c.kind, Kind::Pad | Kind::Smd) && c.signal.as_deref() == Some(&name)).collect();
+        let vias: Vec<Pt> = signal.children.iter().filter(|c| c.tag == "via").map(|v| (v.f("x"), v.f("y"))).collect();
+        let wires: Vec<(u64, u16, Pt, Pt)> = signal
+            .children
+            .iter()
+            .filter(|c| c.tag == "wire" && (1..=16).contains(&c.i("layer")))
+            .map(|c| {
+                let (a, b) = ends(c);
+                (c.id, c.i("layer") as u16, a, b)
+            })
+            .collect();
+        let on_pad = |q: Pt, layer: u16| pads.iter().any(|c| c.layers & board::layer_bit(layer) != 0 && c.shape.point_dist(q) < 1e-3);
+
+        let run = if whole { trace_of(&wires, id, |q| vias.iter().any(|v| same(*v, q)) || on_pad(q, from)) } else { HashSet::from([id]) };
+
+        let mut done = Moved { pieces: run.len(), ..Moved::default() };
+        let mut joints: Vec<Pt> = vec![];
+        for &(_, _, a, b) in wires.iter().filter(|w| run.contains(&w.0)) {
+            for q in [a, b] {
+                if !joints.iter().any(|j| same(*j, q)) {
+                    joints.push(q);
+                }
+            }
+        }
+        let mut new_vias = vec![];
+        let mut gone = vec![];
+        // Surface pads where a short piece stays on the old layer, so that the
+        // via can stand beside the pad and not on it.
+        let via_size = rules.via_diameter(&Node::new("via").withf("drill", drill));
+        let beside = via_size / 2.0 + rules.len("mdSmdVia");
+        let mut stubs: Vec<Pt> = vec![];
+        for q in joints {
+            // Through pads join every layer by themselves.
+            if pads.iter().any(|c| c.kind == Kind::Pad && c.shape.point_dist(q) < 1e-3) {
+                continue;
+            }
+            let meeting: Vec<u16> = wires
+                .iter()
+                .filter(|w| same(w.2, q) || same(w.3, q))
+                .map(|w| if run.contains(&w.0) { to } else { w.1 })
+                .collect();
+            let smd: Vec<u16> = pads
+                .iter()
+                .filter(|c| c.kind == Kind::Smd && c.shape.point_dist(q) < 1e-3)
+                .map(|c| c.layers.trailing_zeros() as u16 + 1)
+                .collect();
+            let apart = meeting.iter().chain(&smd).any(|l| *l != to);
+            let via = vias.iter().position(|v| same(*v, q));
+            match via {
+                None if apart => {
+                    let pad_only = !smd.is_empty() && meeting.len() == 1 && smd.iter().all(|l| *l == from);
+                    if pad_only {
+                        stubs.push(q);
+                    } else {
+                        new_vias.push(q);
+                    }
+                }
+                // A via between two runs that are now on one layer has no work
+                // left, unless a copper area on another layer relies on it.
+                Some(_) if !apart && (meeting.len() > 1 || !smd.is_empty()) => {
+                    let feeds_area = signal.children.iter().any(|c| {
+                        c.tag == "polygon" && c.i("layer") as u16 != to && inside(&board::outline(c, &Place::default()), q)
+                    });
+                    if !feeds_area {
+                        gone.push(q);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let pad_shapes: Vec<Shape> = pads.iter().map(|c| c.shape.clone()).collect();
+        let signal = &mut body.ensure("signals").children[at];
+        for c in signal.children.iter_mut().filter(|c| run.contains(&c.id)) {
+            c.set("layer", to as i64);
+        }
+        let mut kept = vec![];
+        for q in stubs {
+            let here: Vec<&Shape> = pad_shapes.iter().filter(|s| s.point_dist(q) < 1e-3).collect();
+            let wire = signal.children.iter_mut().find(|c| {
+                let (a, b) = ends(c);
+                run.contains(&c.id) && c.f("curve") == 0.0 && (same(a, q) || same(b, q))
+            });
+            // The first place along the trace where a via is clear of the pad.
+            let spot = wire.and_then(|w| {
+                let (a, b) = ends(w);
+                let (end, other) = if same(a, q) { ("1", b) } else { ("2", a) };
+                let length = dist(q, other);
+                let step = 0.05;
+                (1..)
+                    .map(|n| n as f64 * step)
+                    .take_while(|d| *d < length - 0.01)
+                    .map(|d| (q.0 + (other.0 - q.0) * d / length, q.1 + (other.1 - q.1) * d / length))
+                    .find(|r| here.iter().all(|s| s.point_dist(*r) >= beside))
+                    .map(|r| (w, end, r))
+            });
+            match spot {
+                Some((w, end, r)) => {
+                    w.setf(&format!("x{end}"), r.0);
+                    w.setf(&format!("y{end}"), r.1);
+                    kept.push(wire_between(q, r, w.f("width"), from));
+                    new_vias.push(r);
+                }
+                None => {
+                    done.on_pad += 1;
+                    new_vias.push(q);
+                }
+            }
+        }
+        signal.children.extend(kept);
+        done.added = new_vias.len();
+        done.removed = gone.len();
+        signal.children.retain(|c| c.tag != "via" || !gone.iter().any(|q| same(*q, (c.f("x"), c.f("y")))));
+        for q in new_vias {
+            signal.children.push(Node::new("via").withf("x", q.0).withf("y", q.1).with("extent", "1-16").withf("drill", drill));
+        }
+        Ok(done)
+    })
+}
+
 /// Changes one setting on many objects, skipping those that don't have it.
-pub fn change_many(p: &mut Project, view: View, sheet: usize, ids: &[u64], key: &str, value: &str) -> Result<usize, String> {
+pub fn change_many(p: &mut Project, view: View, sheet: usize, ids: &[u64], key: &str, value: &str, drill: f64) -> Result<usize, String> {
     let body = if view == View::Lib { crate::libedit::canvas(p)?.clone() } else { p.doc(view)?.body().clone() };
+    let in_net = |id: u64| {
+        let nets = body.list("sheets").iter().flat_map(|s| s.list("nets"));
+        body.list("signals").iter().any(|s| s.children.iter().any(|c| c.id == id))
+            || nets.flat_map(|n| &n.children).any(|seg| seg.children.iter().any(|c| c.id == id))
+    };
     let fits = |n: &Node| match key {
         "width" => matches!(n.tag.as_str(), "wire" | "circle" | "polygon" | "dimension"),
         "layer" => matches!(n.tag.as_str(), "wire" | "circle" | "rectangle" | "polygon" | "text" | "dimension" | "smd"),
@@ -619,7 +881,10 @@ pub fn change_many(p: &mut Project, view: View, sheet: usize, ids: &[u64], key: 
         "ratio" | "align" | "font" => matches!(n.tag.as_str(), "text" | "label" | "attribute"),
         "drill" => matches!(n.tag.as_str(), "via" | "hole" | "pad"),
         "diameter" => matches!(n.tag.as_str(), "via" | "pad"),
-        "shape" => matches!(n.tag.as_str(), "pad" | "via"),
+        // Vias come in fewer shapes than pads.
+        "shape" => n.tag == "pad" || (n.tag == "via" && matches!(value, "round" | "square" | "octagon")),
+        "class" => n.tag == "wire" && in_net(n.id),
+        "device" | "technology" => n.tag == "instance",
         "isolate" | "rank" | "thermals" | "spacing" | "pour" | "orphans" => n.tag == "polygon",
         "style" | "curve" | "cap" => n.tag == "wire",
         "value" => matches!(n.tag.as_str(), "instance" | "element"),
@@ -634,6 +899,17 @@ pub fn change_many(p: &mut Project, view: View, sheet: usize, ids: &[u64], key: 
     let count = targets.len();
     as_one(p, |p| {
         for id in targets {
+            // A trace changes layer with its vias, not just its number.
+            let trace = key == "layer"
+                && view == View::Brd
+                && p.doc(view)?.body().list("signals").iter().flat_map(|s| &s.children).any(|c| c.id == id && c.tag == "wire" && (1..=16).contains(&c.i("layer")));
+            if trace {
+                let layer = value.parse::<u16>().ok().filter(|l| (1..=16).contains(l)).ok_or("A trace can only go to a copper layer")?;
+                if p.doc(view)?.body().find(id).is_some_and(|w| w.i("layer") != layer as i64) {
+                    relayer(p, id, layer, false, drill)?;
+                }
+                continue;
+            }
             edit::set_property(p, view, sheet, id, key, value)?;
         }
         Ok(count)

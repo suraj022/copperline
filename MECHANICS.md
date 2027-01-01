@@ -125,7 +125,7 @@ A board's own `designrules` override these.
   rebuild's own (estimated).
 - Design rule files are read and written as `name = value` lines.
 
-Not rebuilt: the ULP programming language, simulation, 3D and STEP, cloud
+Not rebuilt: the ULP programming language, simulation, cloud
 libraries, editing the inside of a module, differential-pair and multi-signal
 routing, and reading the old binary file format.
 
@@ -360,13 +360,34 @@ on; its own choices for wheel zoom, pinch speed, click reach (the original
 uses a share of the view) and grid spacing (the original hides a grid finer
 than 5 px, this one thins it) are estimates.
 
-## Check findings on the drawing
+## Live DRC and error approval
 
-The rebuild's own design. Every ERC or DRC finding that is not accepted is
-ringed where it happens (red for errors, amber for airwires), at the nearest
-place between the two pieces of copper for a clearance or overlap. A small bar,
-or F8 and Shift+F8, steps through them. The check runs again by itself after a
-change. A difference between schematic and board has no place, so no ring.
+From the original (manual, "Live Design Rule Check" and "The DRC Errors
+Window"; `doc/UPDATE_en.txt`; setting `Option.LiveDrc`): after a change, such
+as moving a part, and while routing, the board is checked by itself, the errors
+list is updated and error areas are drawn on the board. Their size says roughly
+by how much a limit is missed. They are never printed or exported. An error can
+be approved (it leaves the board and moves to an Approved branch), disapproved,
+or all approved at once after a question; approving marks the file as changed.
+Un-pouring is RIPUP on a polygon, or `RIPUP @` (all) and `RIPUP @ GND` (one
+signal): polygons go back to outlines until Ratsnest.
+
+The rebuild's own choices: Live DRC starts on (the original's default is not
+known); areas are slanted stripes, at least 16 px across, of an estimated size;
+airwires are listed but not striped; marks update when a drag is dropped, not
+during it; while routing only the new copper's width, drill, clearance, board
+edge and forbidden areas are checked, and drill-to-drill distance waits for the
+full check. "Fix" is an addition: it widens a thin trace or enlarges a small via
+drill to the rules' minimum, or starts routing an airwire.
+
+Clicking an error on the drawing (with the Select tool) opens a card beside it:
+what is wrong, the measured values and layer, what to do, Approve, and a fix
+where there is one, including ripping up the trace at fault. The card is the
+rebuild's own; the original works from its errors window.
+
+In the schematic, findings are ringed, and checked again after a change once
+ERC has been run. A difference between schematic and board has no place, so no
+mark.
 
 ## Design blocks
 
@@ -419,3 +440,64 @@ is marked by `srExactRoundness`, a setting of the rebuild's own; the original
 ignores it and so keeps any pad its part drew rounder. "Back to each part's own"
 sets the share and limits to 0. Copper, solder mask, paste, checks, preview and
 3D all use the same radius.
+
+
+## Change, and moving a trace to another layer
+
+From the original (help, "CHANGE"): a setting and its value are picked from a
+menu, then each object clicked takes it; a group gets it at once. Settings
+include layer, width, line style, text size, ratio, font, alignment, drill,
+diameter, shape, net class, package, technology and the polygon settings. In the
+rebuild a selection made beforehand takes the value at once, and "Other…" takes
+a typed value. The lists of ready-made sizes are the rebuild's own.
+
+Moving a trace to another layer as one click is the rebuild's own tool; the
+original does it with CHANGE LAYER, piece by piece. A trace here is the pieces
+on one layer joined without a via or pad between them (Shift-click takes one
+piece). Vias are added where it then has to reach copper on another layer, and
+removed where they join nothing any more, unless a copper area on another layer
+still uses them. Through-hole pads need none. At a surface pad a short piece
+stays on the pad's layer so the via stands clear of the pad by the rules'
+via-to-SMD distance (`mdSmdVia`); where there is no room, the via goes on the
+pad and the message says so. The tool does not reroute: a new crossing shows up
+as a check error.
+
+
+## Renaming nets and traces
+
+A net in several places asks, in the schematic, whether only the segment picked
+or every one takes the new name (the original also offers "every segment on this
+sheet", left out here). The board follows: pads on a renamed segment move to the
+new signal, and copper already laid stays with the old one.
+
+The person's rule for this rebuild: on the board, a signal with traces that the
+schematic also has is not renamed there; the panel says so and opens the
+schematic. Unrouted signals, signals only the board has, boards without a
+schematic, and everything that is not a signal name are renamed on the board.
+(The original lets a routed signal be renamed on the board.)
+
+
+## Optimize
+
+From the original (help, "OPTIMIZE"): wire segments that lie in one straight
+line are joined into one. Running `OPTIMIZE;` in a script does just that here.
+
+The toolbar button is the rebuild's own and goes further, on the selected lines
+or everything, but only on electrical layers (copper 1 to 16 and nets): pieces lying over each other become one; a loose end that nearly
+touches an end, pad or pin is moved onto it; a small step or kink is taken out,
+moving a parallel piece over so that 0/45/90 degree angles stay, and only
+between points that cannot move does a piece end up a few degrees off. Lines
+never leave their pads, vias or junctions, and a new copper piece that would
+break a clearance is not made. Drawings (silkscreen, outline, documentation)
+are left as drawn; copper lines outside any signal are joined, never reshaped.
+The distance that counts as "nearly" is a setting (0.254 mm to start with).
+
+
+## Rip up
+
+The rebuild's own menu (the original's RIPUP takes a segment per click, or a
+signal by name): "one trace" takes the pieces on one layer between pads and
+vias (Shift-click takes one straight piece), "connected copper" everything
+touching it or joined through its pads and vias, "everything" all traces and
+vias after a question. Copper areas stay. A via left without any trace goes
+too, unless a copper area of the signal covers it.

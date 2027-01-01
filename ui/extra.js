@@ -349,25 +349,50 @@ function exportDialog() {
 
 // ---------- accepted check findings ----------
 
+// The branches of the original's errors window.
+const ISSUE_GROUPS = [
+  ['errors', 'Errors', i => !i.approved && i.severity === 'error'],
+  ['warnings', 'Warnings', i => !i.approved && i.severity !== 'error' && i.kind !== 'Airwire'],
+  ['airwires', 'Airwires', i => !i.approved && i.kind === 'Airwire'],
+  ['approved', 'Approved', i => i.approved],
+];
+
 function issuesHtml(list) {
-  const open = list.filter(i => !i.approved).length, done = list.length - open;
-  let h = list.length ? `<div class="muted" style="margin-bottom:8px">${open} item${open === 1 ? '' : 's'}${done ? `, ${done} accepted` : ''}. Click one to find it.</div>` : '<div>✓ No problems found.</div>';
-  const order = list.map((i, k) => [i, k]).sort((a, b) => a[0].approved - b[0].approved).slice(0, 400);
-  h += order.map(([i, k]) => `<div class="issue ${i.approved ? 'accepted' : i.severity}${k === Marks.at ? ' on' : ''}" data-issue="${k}"><b>${esc(i.kind)}</b>${esc(i.message)}<button class="accept" data-accept="${k}">${i.approved ? 'Undo accept' : 'Accept'}</button></div>`).join('');
+  if (S.issues && !S.issues.ready && !list.length) return '<div class="muted">Checking…</div>';
+  if (!list.length) return '<div>✓ No problems found.</div>';
+  let h = '<div class="muted" style="margin-bottom:8px">Click one to find it.</div>';
+  for (const [key, title, belongs] of ISSUE_GROUPS) {
+    const group = list.map((i, k) => [i, k]).filter(([i]) => belongs(i));
+    if (!group.length) continue;
+    h += `<div class="issuehead"><span>${title} (${group.length})</span><button data-all="${key}">${key === 'approved' ? 'Disapprove all' : 'Approve all'}</button></div>`;
+    h += group.slice(0, 300).map(([i, k]) => `<div class="issue ${i.approved ? 'accepted' : i.severity}${k === Marks.at ? ' on' : ''}" data-issue="${k}"><b>${esc(i.kind)}</b>${esc(i.message)}`
+      + `<div class="issuedo">${i.fix && !i.approved ? `<button data-fix="${k}">${FIX_NAMES[i.fix]}</button>` : ''}<button data-accept="${k}">${i.approved ? 'Disapprove' : 'Approve'}</button></div></div>`).join('');
+  }
   return h;
 }
 
-document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-accept]');
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-accept], [data-fix], [data-all]');
   if (!b) return;
   e.stopPropagation();
-  const issue = S.issues.list[+b.dataset.accept];
-  if (await act('approve', { hash: issue.hash, on: !issue.approved }) === null) return;
-  issue.approved = !issue.approved;
-  renderPanel();
-  renderMarks();
-  draw();
+  if (b.dataset.fix) return fixFinding(+b.dataset.fix);
+  if (b.dataset.accept) {
+    const issue = S.issues.list[+b.dataset.accept];
+    return approveFindings([issue], !issue.approved);
+  }
+  const [key, title, belongs] = ISSUE_GROUPS.find(g => g[0] === b.dataset.all);
+  const group = S.issues.list.filter(belongs), on = key !== 'approved';
+  confirmBox(`${on ? 'Approve' : 'Disapprove'} all ${group.length} of these?`, on ? 'Approve all' : 'Disapprove all', () => approveFindings(group, on));
 }, true);
+
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'livedrc') return;
+  await setPrefs({ prefs: { liveDrc: e.target.checked } });
+  if (!e.target.checked) S.issues = null;
+  marksChanged();
+  renderPanel();
+  draw();
+});
 
 // ---------- keyboard shortcuts and help ----------
 

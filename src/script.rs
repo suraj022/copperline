@@ -586,6 +586,10 @@ impl Run<'_> {
             "OPTIMIZE" => {
                 self.call("optimize", json!({}))?;
             }
+            // RIPUP @ turns poured areas back into outlines, all or one signal's.
+            "RIPUP" if names.first().is_some_and(|n| n == "@") => {
+                self.call("unpour", json!({"signal": names.get(1).cloned().unwrap_or_default()}))?;
+            }
             "RIPUP" => {
                 if names.is_empty() && points.is_empty() {
                     self.call("ripup", json!({"ids": []}))?;
